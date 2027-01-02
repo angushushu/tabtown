@@ -597,6 +597,18 @@ describe('P8.5B planning menu (#76 + #77)', () => {
     expect(local.map((option) => option.kind)).toEqual(['toggle_lamp', 'play_piano']);
   });
 
+  test('residents start a silent gramophone but never pause or eject one that is playing', () => {
+    const kinds = (stationSummary: string, isPlaying?: boolean) => {
+      const me = baseMe({ artifacts: [art({ artifactId: 'g', name: '留声机', catalogId: 'gramophone', dist: 2, x: 2, z: 0, stationSummary, ...(isPlaying === undefined ? {} : { isPlaying }) })] });
+      return [true, false].flatMap((planning) =>
+        buildCoreAffordances(me, { greeted: {}, readIds: [], answeredIds: [] }, { now: 0, rng: () => 0, headless: true, planning })
+          .map((o) => o.kind).filter((k) => k.startsWith('gramophone')));
+    };
+    expect(kinds('Gramophone [playing "x" 0:01/0:08]')).toEqual([]);
+    expect(kinds('', true)).toEqual([]);
+    expect(kinds('Gramophone [paused "x" 0:01/0:08]')).toEqual(['gramophone_toggle', 'gramophone_toggle', 'gramophone_eject']);
+  });
+
   test('#12 a 12m stove hides station actions and baking even with raw meat packed', () => {
     const menu = planningMenu(fixture12());
     expect(menu.some((option) => ['station_insert', 'station_take', 'bake_bread'].includes(option.kind))).toBe(false);

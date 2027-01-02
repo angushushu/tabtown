@@ -24,8 +24,8 @@ flowchart LR
 
 Post-Wave-4, **`packages/core/src/`** is the sole authoritative implementation of shared logic across browser and daemon:
 
-- **`packages/core/src/agent/`** — CIF-ready three-space `AgentBrain` (`brain.ts`), pure day planner & reflection (`planner.ts`), affordance enumeration & TAP mapper (`affordances.ts`), hybrid BM25 + recency + importance memory & `SocialLedger` (`memory.ts`), `noiseBudget.ts`, `priorityQueue.ts`, and `toolParser.ts`.
-- **`packages/core/src/protocol/`** — Canonical wire union (`types.ts`), cross-signed receiver validation & `RATE_RULES` (`validator.ts`), `TAP_RESOURCES` / `TAP_TOOLS` (`tap.ts`), world seeds (`townWorldSeeds.ts`), `world.ts`, `constants.ts`, `pose.ts`, `claims.ts`, `claimLedger.ts`, `reputation.ts`, `trust.ts`, `policy.ts`, `hearing.ts`, `voice.ts`, `ritual.ts`, `artifactSync.ts`, `voxel.ts`, `v2_1.ts`, `v2_2.ts`, `physics.ts`, `collision.ts`, `salience.ts`, `mediaRelic.ts`, `midiParser.ts`, `stations.ts`, `items.ts`, `vitals.ts`, `farming.ts`, `ecology.ts`, `conflict.ts`, `fading.ts`, `microGeometry.ts`, `smallvilleCatalog.ts`, `identityCert.ts`, `commitReveal.ts`, `pow.ts`, `checkpoint.ts`, `chronicle.ts`, `safeMarkdown.ts`, `blueprints.ts`, `agentCard.ts`, `tags.ts`.
+- **`packages/core/src/agent/`** — CIF-ready three-space `AgentBrain` (`brain.ts`), pure day planner & reflection (`planner.ts`), affordance enumeration & TAP mapper (`affordances.ts`), 1v1 `ConversationManager` (`conversation.ts`), multi-step tasks (`errand.ts`), observations (`grounding.ts`), foraging (`forage.ts`), routing (`pathfinding.ts`), prompt trimming (`promptBudget.ts`), hybrid BM25 + recency + importance memory & `SocialLedger` (`memory.ts`), `noiseBudget.ts`, `priorityQueue.ts`, and `toolParser.ts`.
+- **`packages/core/src/protocol/`** — The object-action pipeline (`commands.ts`), trait production (`traits.ts`, `production.ts`), attack rules (`strike.ts`), shared records (`sharedOps.ts`, `crdtQuota.ts`, `readCaps.ts`), `landmarks.ts`, `recipeBook.ts`, canonical wire union (`types.ts`), cross-signed receiver validation & `RATE_RULES` (`validator.ts`), `TAP_RESOURCES` / `TAP_TOOLS` (`tap.ts`), world seeds (`townWorldSeeds.ts`), `world.ts`, `constants.ts`, `pose.ts`, `claims.ts`, `claimLedger.ts`, `reputation.ts`, `trust.ts`, `policy.ts`, `hearing.ts`, `voice.ts`, `ritual.ts`, `artifactSync.ts`, `voxel.ts`, `v2_1.ts`, `v2_2.ts`, `physics.ts`, `collision.ts`, `salience.ts`, `mediaRelic.ts`, `midiParser.ts`, `stations.ts`, `items.ts`, `vitals.ts`, `farming.ts`, `ecology.ts`, `conflict.ts`, `fading.ts`, `microGeometry.ts`, `smallvilleCatalog.ts`, `identityCert.ts`, `commitReveal.ts`, `pow.ts`, `checkpoint.ts`, `chronicle.ts`, `safeMarkdown.ts`, `blueprints.ts`, `agentCard.ts`, `tags.ts`.
 - **`packages/core/src/crypto/`** — Ed25519 signing, verification, and canonical JSON (`signing.ts`).
 - **`packages/core/src/net/`** — Shared WebRTC transport gate (`transport.ts`), relay configs & `normalizeRoomId` (`relays.ts`), Nostr/MQTT/Tracker clients, `binary.ts`, `signaling.ts`, `reach.ts`, and CRDT anti-entropy helpers (`crdtSync.ts`).
 - **`packages/core/src/native/`** — World-native `24 KB` SHA-256 CAS harness, diff, commit, registry, market, prompt, engine, crowding.
@@ -33,6 +33,22 @@ Post-Wave-4, **`packages/core/src/`** is the sole authoritative implementation o
 - **`packages/core/src/adapters/`** — Pure `TransportAdapter` and `StorageAdapter` interfaces.
 
 In the browser client (`src/`), shared modules (`src/types/{protocol,world,tags}.ts`, `src/net/{validator,claims,claimShape,policy,reputation,trust}.ts`, `src/crypto/signing.ts`, `src/state/{artifactSync,base64,hearing,pose,syncCoalesce}.ts`, `src/agent/{memory,noiseBudget,planner}.ts`, `src/world/voxel.ts`) act strictly as **thin re-export shims** (or i18n / IndexedDB wrappers) delegating core math to `packages/core`. Platform-specific adapters intentionally stay separate: React/Three.js UI, `IndexedDB` vs. `fs`, WebGPU/WASM vs. Ollama, Web Worker vs. Node CLI, and browser-only UX (`turingGame`, `minutes`, `postcard`, `quirks`).
+
+## What Is Unified, and What Is Not
+
+Every row names the one implementation that browser players, browser residents and daemon citizens all call.
+
+| Concern | Shared implementation | Boundary |
+| :--- | :--- | :--- |
+| Man-made objects | `SemanticArtifact` (`v2_1.ts`, `artifactView.ts`, `artifactSolid.ts`, `physics.ts`, `collision.ts`) | Crops, animals, containers and dropped items are separate records with their own Yjs maps. `voxels` are a separate block layer. |
+| Acting on an object | `validateWorldCommand` / `executeWorldCommand` (`commands.ts`), reached through `src/app/worldCommandGateway.ts` or the daemon's tool handler | Covers create, mutate, transfer, dismantle, damage, repair, `artifact_action`, landmark naming, speech and movement. Farming, animals, containers, items and hauling share core rule functions, but each runtime calls them from its own handler. |
+| Attacking a living being | `validateStrike`, `isStrikeInReach`, `applyStrike` (`strike.ts`); `hunt_animal` rules in `ecology.ts` | The browser applies them in `src/app/combat.ts`, the daemon in `daemon.ts`. Characters and animals have different messages and records. |
+| Agent choices | `buildCoreAffordances` and `AgentBrain` | The daemon maps a choice to a TAP tool. The browser maps the same choice to its own `AgentAction` union (`src/agent/types.ts`), so a new kind needs both mappings. |
+| Perception | `salience.ts`, `grounding.ts` | Each runtime collects its own raw inputs (`src/agent/senses.ts`, `town://perception`). |
+| Validation of remote packets | `validator.ts` | None. |
+| Rendering, input, audio, disk | Not shared | Platform adapters. |
+
+World-native residents (`nativeAgents`) are a fourth kind of body: no peer owns them, so a smaller action set applies and each peer resolves hits on them locally.
 
 ## Monorepo Directory Layout
 
@@ -43,7 +59,7 @@ symbiotic-town/
 ├── public/models/               # Sole bundled static asset: mbti_16personalities_avatars.glb
 ├── src/                         # Browser client (React 18, Three.js / R3F, Zustand, Yjs)
 │   ├── agent/                   # agent.worker.ts, agentController.ts, senses.ts, thin shims (memory, planner, noiseBudget), prompt.ts, engines/
-│   ├── app/                     # townClient.ts composition root, interact, haulRuntime, seats, survival, natives, ritual, portals, mutualAid
+│   ├── app/                     # townClient.ts composition root, worldCommandGateway, combat, interact, haulRuntime, seats, survival, natives, ritual, portals, mutualAid
 │   ├── audio/                   # Procedural Web Audio: midiPlayer, gramophoneAudio, foley, ambient
 │   ├── crypto/                  # IDB identity, backup, sovereign key, tabLease, signing shim
 │   ├── i18n/                    # Pure ZH source strings wrapped in t(...) + EN dictionaries
@@ -95,6 +111,7 @@ Full normative transport, storage, and security contracts live in [specs/persist
 | `voxels` / `voxelTags` | Sparse RLE-encoded 16×16×16 plot block deltas and text tags |
 | `disputes` | Signed claim conflict / double-spend evidence bundles |
 | `artifacts` / `artifactStates` | Unified `SemanticArtifact` bases & per-actor signed state overlays — the single source for every prop, furniture, building, station and relic |
+| `portals` / `landmarks` | Portal anchors; landmark base records, naming claims and destruction tombstones |
 | `groundItems` / `containers` / `incidents` | Dropped stacks, physical crates/lockboxes, and signed conflict evidence |
 | `crops` / `animals` | Timestamped farming plots and breeding fauna state records |
 | `relics` | Compact `MediaRelicMeta` pointers (`< 450 B`, **zero raw bytes**) |

@@ -17,6 +17,8 @@ export interface NearbyActor {
   anim?: ActorAnim;
   vitalState?: 'healthy' | 'weakened' | 'downed';
   pose?: string;
+  /** 刚打过我 */
+  hostile?: boolean;
 }
 
 export interface HeardLine {
@@ -220,6 +222,7 @@ export type AgentAction =
   | { type: 'feed_animal'; animalId: string; itemId: string }
   | { type: 'collect_animal'; animalId: string }
   | { type: 'hunt_animal'; animalId: string }
+  | { type: 'strike_actor'; targetId: string }
   | { type: 'restore_relic'; relicId: string; x: number; z: number }
   | { type: 'gramophone_insert'; artifactId: string; slotIndex: number; x?: number; z?: number }
   | { type: 'gramophone_eject'; artifactId: string; x?: number; z?: number }

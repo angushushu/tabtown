@@ -282,14 +282,17 @@ import {
   retainUnspilledSlots,
   spillContainerSlots,
   stowOrDrop,
+  activityForTool,
   clipAtSentence,
+  TRACE_REPLAY_COUNT,
   TRACE_SUMMARY_WIRE_CHARS,
-  STAGGER_DURATION_MS,
   STAMINA_REGEN_PER_SEC,
-  STRIKE_COOLDOWN_MS,
-  STRIKE_RANGE_M,
   STRIKE_STAMINA_COST,
   strikeDamageFor,
+  applyStrike,
+  HOSTILE_MEMORY_MS,
+  isStrikeInReach,
+  validateStrike,
   stripThinking,
   transferArtifactIfAllowed,
   validateAndCreateArtifact,
@@ -531,6 +534,8 @@ interface NoteRecord {
   answers: Array<{ id: string; body: string; authorPeerId: PeerId; ts: number }>;
 }
 
+/** An action is traced automatically only when nothing explicit was said for this long. */
+const AUTO_TRACE_GAP_MS = 20_000;
 const DAY_FRESH_MS = 24 * 3_600_000;
 const TRANSFORM_INTERVAL_MS = Math.round(1000 / TRANSFORM_HZ);
 const MAX_TRANSFORM_STEP_SPEED = 12; // safely below browser's 15 m/s anti-cheat cap
@@ -799,6 +804,8 @@ export const createDaemonCitizen = async (opts: DaemonOptions) => {
   const creditLists = new Map<PeerId, CreditAttestationEntry[]>(Array.isArray(savedCreditLists) ? savedCreditLists : []);
   const disputes: DisputeRecord[] = [];
   const thoughts: ThoughtTracePayload[] = [];
+  /** Own public traces kept for replay: traces are ephemeral broadcasts, so a later visitor would otherwise see none. */
+  let ownTraces: readonly ThoughtTracePayload[] = [];
   let claimLedger: Ledger = savedClaimLedger ? parseLedger(savedClaimLedger) : EMPTY_LEDGER;
   const heldClaimById = (claimId: string): CoreSignedClaim | undefined =>
     claimLedger.holdings.find((h) => h.claim.terms.claimId === claimId)?.claim;
@@ -949,6 +956,11 @@ export const createDaemonCitizen = async (opts: DaemonOptions) => {
   const presenceScores = new Map<PeerId, number>();
   const recentSounds: Array<{ kind: string; actorPeerId: PeerId; actorName?: string; targetId?: string; label?: string; pos: Vec3; radiusM: number; ts: number }> = [];
   const poiseTracker = createPoiseTracker();
+  /** Who hit this citizen recently (actorId → time). Ephemeral: grudges are never written to Yjs. */
+  const hostileAt = new Map<string, number>();
+  const isHostile = (id: string | undefined): boolean =>
+    id !== undefined && now() - (hostileAt.get(id) ?? -Infinity) < HOSTILE_MEMORY_MS;
+  const attackListeners = new Set<(attacker: { actorId: string; name: string }) => void>();
   let inventory: ActorInventory = savedCitizen?.inventory && Array.isArray(savedCitizen.inventory.slots)
     ? savedCitizen.inventory
     : addSlotToInventory(emptyInventory(BACKPACK_SLOTS), { kind: 'item', itemId: 'timber', qty: 4 }).inventory;
@@ -2480,6 +2492,25 @@ export const createDaemonCitizen = async (opts: DaemonOptions) => {
 
   const announceSelf = () => emit({ type: 'agent_card', card: myCard() });
 
+  const isOpenMind = (opts.transparency ?? 'open_mind') === 'open_mind';
+  const publishThought = (input: { summary: string; activeGoal: string; recalledMemoryIds?: string[] }) => {
+    const trace: ThoughtTracePayload = { type: 'thought_trace', actorId, ...input, ts: now() };
+    ownTraces = [...ownTraces, trace].slice(-TRACE_REPLAY_COUNT);
+    thoughts.push(trace);
+    if (thoughts.length > 60) thoughts.shift();
+    return emit(trace as unknown as DaemonEventPayload);
+  };
+  /**
+   * Hosts that drive this citizen over MCP rarely narrate. Record what the citizen just did
+   * so its mind panel is never blank; an explicit trace within the gap always takes precedence.
+   */
+  const traceOutcome = (tool: string, action: unknown, result: TapToolResult): void => {
+    const activity = activityForTool(tool, typeof action === 'string' ? action : undefined);
+    const summary = result.ok && tool !== 'say' && activity ? mind.lastActionResult?.replace(/^OK: /, '').trim() : undefined;
+    if (!isOpenMind || !summary || now() - (ownTraces.at(-1)?.ts ?? -Infinity) < AUTO_TRACE_GAP_MS) return;
+    publishThought({ summary: clipAtSentence(summary, TRACE_SUMMARY_WIRE_CHARS), activeGoal: activity! });
+  };
+
   const saveMaterials = async () => {
     await opts.storage.set('state:materials', materials);
   };
@@ -3323,12 +3354,18 @@ export const createDaemonCitizen = async (opts: DaemonOptions) => {
         recordIncident(inc);
         poiseTracker.recordHit(targetActorId, dmg, tAt);
         if (targetActorId === actorId) {
+          const from = payload.pos as Vec3 | undefined;
+          if (!from || !isStrikeInReach(from, pos)) return;
           regenVitals(tAt);
-          lastHitAt = tAt;
-          poise = Math.max(0, poise - dmg);
-          vitals = applyDamage(vitals, dmg, tAt, 'combat');
-          if (poise <= 0 && !isStaggered(tAt)) {
-            staggeredUntil = tAt + STAGGER_DURATION_MS;
+          const hit = applyStrike({ vitals, poise, staggeredUntil, lastHitAt }, dmg, tAt);
+          ({ vitals, poise, staggeredUntil, lastHitAt } = hit.body);
+          const attackerId = String(payload.actorId ?? '');
+          const attackerName = remoteActors.get(attackerId)?.displayName ?? cardOfPeer(fromPeerId)?.displayName ?? fromPeerId.slice(0, 8);
+          hostileAt.set(attackerId, tAt);
+          rememberEvent('attacked', `${attackerName} struck me for ${dmg} damage`, 8, [fromPeerId]);
+          for (const notify of attackListeners) notify({ actorId: attackerId, name: attackerName });
+          sendTransformNow();
+          if (hit.isKnockedOut) {
             const ko = pickKoDrops(inventory);
             inventory = ko.inventory;
             ko.dropped.forEach((slot, idx) => {
@@ -3803,6 +3840,7 @@ export const createDaemonCitizen = async (opts: DaemonOptions) => {
     noteFirstSeen(remotePeerId);
     if (!peerJoinedAt.has(remotePeerId)) peerJoinedAt.set(remotePeerId, now());
     emit({ type: 'agent_card', card: myCard() }, remotePeerId);
+    for (const trace of ownTraces) emit(trace as unknown as DaemonEventPayload, remotePeerId);
     if (extTransport.sendTransform) extTransport.sendTransform(myTransform());
     for (const chunk of chunks) {
       if (meta.interest.includes(chunk)) sendStateVector(chunk, remotePeerId);
@@ -3950,10 +3988,14 @@ export const createDaemonCitizen = async (opts: DaemonOptions) => {
           limit: 8,
         });
         evictStaleActors();
-        return opts.transport.peers()
-          .map((id) => {
-            const ra = actorOfPeer(id);
-            const card = cardOfPeer(id);
+        const peerRows = opts.transport.peers().map((id) => ({ id, ra: actorOfPeer(id), card: cardOfPeer(id) }));
+        // One row per peer, plus any extra character of that peer (a hosted resident) that has just attacked.
+        const shown = new Set(peerRows.map((row) => row.ra?.actorId));
+        const assailants = [...remoteActors.values()]
+          .filter((a) => !shown.has(a.actorId) && isHostile(a.actorId))
+          .map((a) => ({ id: a.ownerPeerId, ra: a, card: cards.get(a.actorId) }));
+        return [...peerRows, ...assailants]
+          .map(({ id, ra, card }) => {
             const dist = ra?.pos ? Math.hypot(ra.pos.x - pos.x, ra.pos.z - pos.z) : null;
             return {
               peerId: id,
@@ -3961,7 +4003,7 @@ export const createDaemonCitizen = async (opts: DaemonOptions) => {
               displayName: card?.displayName ?? ra?.displayName ?? null,
               kind: ra?.kind ?? null,
               card: card ?? null,
-              pos: actorPos.get(id) ?? null,
+              pos: (shown.has(ra?.actorId) ? actorPos.get(id) : ra?.pos) ?? null,
               anim: ra?.anim ?? null,
               pose: ra?.pose ?? 'stand',
               dist,
@@ -3969,6 +4011,7 @@ export const createDaemonCitizen = async (opts: DaemonOptions) => {
               hp: ra?.hp ?? null,
               hunger: ra?.hunger ?? null,
               vitalState: ra?.vitalState ?? null,
+              ...(isHostile(ra?.actorId) && { hostile: true }),
               heardSounds,
             };
           })
@@ -5084,19 +5127,14 @@ export const createDaemonCitizen = async (opts: DaemonOptions) => {
         return { ok: true, eventSeq: env.seq, data: { schedulerMode } };
       }
       case 'emit_thought_trace': {
-        if ((opts.transparency ?? 'open_mind') !== 'open_mind') return { ok: false, error: 'transparency_not_open_mind' };
+        if (!isOpenMind) return { ok: false, error: 'transparency_not_open_mind' };
         const summary = clipAtSentence(stripThinking(String(args.summary ?? '')).trim(), TRACE_SUMMARY_WIRE_CHARS);
         if (!summary) return { ok: false, error: 'empty_summary' };
-        const trace: ThoughtTracePayload = {
-          type: 'thought_trace',
-          actorId,
+        const env = publishThought({
           summary,
           activeGoal: stripThinking(String(args.activeGoal ?? '')).slice(0, 140),
           ...(Array.isArray(args.recalledMemoryIds) ? { recalledMemoryIds: args.recalledMemoryIds.map(String).slice(0, 12) } : {}),
-          ts: now(),
-        };
-        thoughts.push(trace);
-        const env = emit(trace as unknown as DaemonEventPayload);
+        });
         return { ok: true, eventSeq: env.seq };
       }
       case 'gather_native':
@@ -5493,18 +5531,23 @@ export const createDaemonCitizen = async (opts: DaemonOptions) => {
         return { ok: true, data: { container: updated, withdrew: item, inventory: added.inventory } };
       }
       case 'strike': {
-        if (isStaggered()) return { ok: false, error: 'staggered' };
+        const tAt = now();
+        regenVitals(tAt);
+        const targetActorId = String(args.targetActorId ?? '');
+        const remote = remoteActors.get(targetActorId) ?? actorOfPeer(targetActorId as PeerId);
+        const resident = remote ? undefined : natives.view().natives.find((n) => n.nativeId === targetActorId);
+        const target = remote ?? (resident && { actorId: resident.nativeId, pos: resident.pos, vitalState: undefined });
+        const verdict = validateStrike(
+          { id: actorId, pos, vitalState: vitals.state, staggeredUntil, lastStrikeAt, stamina, heldItemId: heldItemIdOf(inventory) },
+          target && { id: target.actorId, pos: target.pos, vitalState: target.vitalState },
+          tAt,
+        );
+        if (!verdict.ok) return { ok: false, error: verdict.error, ...(verdict.cooldownMs !== undefined && { cooldownMs: verdict.cooldownMs }) };
+        if (!target) return { ok: false, error: 'target_not_found' };
+        // The quota is charged last so a refused swing never costs an hourly strike.
         const check = budget.consumeStrike();
         if (!check.ok) return { ok: false, error: check.reason };
-        const tAt = now();
-        if (tAt - lastStrikeAt < STRIKE_COOLDOWN_MS) return { ok: false, error: 'strike_cooldown', cooldownMs: STRIKE_COOLDOWN_MS - (tAt - lastStrikeAt) };
-        regenVitals(tAt);
-        if (stamina < STRIKE_STAMINA_COST) return { ok: false, error: 'low_stamina' };
-        const targetActorId = String(args.targetActorId ?? '');
-        const target = remoteActors.get(targetActorId) ?? actorOfPeer(targetActorId as PeerId);
-        if (!target) return { ok: false, error: 'target_not_found' };
-        if (Math.hypot(pos.x - target.pos.x, pos.z - target.pos.z) > STRIKE_RANGE_M) return { ok: false, error: 'too_far' };
-        const damage = strikeDamageFor(heldItemIdOf(inventory));
+        const { damage } = verdict;
         stamina -= STRIKE_STAMINA_COST;
         lastStrikeAt = tAt;
         const env = emit({ type: 'strike', actorId, targetActorId: target.actorId, damage, pos: { ...pos }, chunk: currentChunk });
@@ -6643,6 +6686,7 @@ export const createDaemonCitizen = async (opts: DaemonOptions) => {
     const result = await executeTool(name, args);
     const previous = mind.activity;
     noteOutcome(mind, name, args, result);
+    traceOutcome(name, args.action, result);
     if (mind.activity !== previous) announceSelf();
     return result;
   };
@@ -6824,6 +6868,11 @@ export const createDaemonCitizen = async (opts: DaemonOptions) => {
     },
     readResource,
     callTool,
+    /** Fires when a strike actually lands on this citizen, so a host can react at once. */
+    onAttacked: (listener: (attacker: { actorId: string; name: string }) => void): (() => void) => {
+      attackListeners.add(listener);
+      return () => void attackListeners.delete(listener);
+    },
     onChat: (listener: (event: DaemonChatEvent) => void): (() => void) => {
       chatListeners.add(listener);
       return () => { chatListeners.delete(listener); };

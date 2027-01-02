@@ -1,6 +1,7 @@
 import { resolveArtifactPhysics } from '../../packages/core/src/protocol/physics';
 import { playRepairChime } from '../audio/foley';
 import { t } from '../i18n';
+import { isSoundOn } from '../state/audioState';
 import { pushRestoration } from '../state/fx';
 import { interactKeyAction, keyLabel } from '../state/keymap';
 import { patchTown, showToast, useTownStore } from '../state/useTownStore';
@@ -258,6 +259,10 @@ export const executeDirectDismantle = (town: TownClient): void => {
   dismantleArtifactWithConfirm(town, target, { source: 'key' });
 };
 
+/** 总开关关着时别只说“正在播放”，否则看起来像唱片机坏了。 */
+const nowPlayingText = (title: string): string =>
+  isSoundOn() ? t('♪ 正在播放：《{0}》', title) : t('♪ 正在播放：《{0}》（你已关闭声音，点顶栏喇叭打开）', title);
+
 export const interactWithGramophone = (town: TownClient, art: SemanticArtifact, shiftKey = false): void => {
   const state = useTownStore.getState();
   town.unlockGramophoneAudio();
@@ -275,7 +280,7 @@ export const interactWithGramophone = (town: TownClient, art: SemanticArtifact, 
   if (!loaded && heldDisc) {
     void town.gramophoneInsert(art.artifactId, heldDisc.index).then((err) => {
       if (err) showToast(mutateHint(err));
-      else showToast(t('♪ 正在播放：《{0}》', heldDisc.relic.title));
+      else showToast(nowPlayingText(heldDisc.relic.title));
     });
     return;
   }
@@ -283,7 +288,7 @@ export const interactWithGramophone = (town: TownClient, art: SemanticArtifact, 
   if (loaded && heldDisc && heldDisc.relic.id !== loaded.id) {
     void town.gramophoneSwap(art.artifactId, heldDisc.index).then((err) => {
       if (err) showToast(mutateHint(err));
-      else showToast(t('♪ 正在播放：《{0}》', heldDisc.relic.title));
+      else showToast(nowPlayingText(heldDisc.relic.title));
     });
     return;
   }

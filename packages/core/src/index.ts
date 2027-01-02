@@ -71,6 +71,7 @@ export * from './protocol/recipeBook.js';
 export * from './protocol/farming.js';
 export * from './protocol/ecology.js';
 export * from './protocol/conflict.js';
+export * from './protocol/strike.js';
 export * from './protocol/microGeometry.js';
 export * from './protocol/smallvilleCatalog.js';
 export * from './protocol/identityCert.js';

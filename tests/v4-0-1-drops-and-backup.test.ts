@@ -424,13 +424,17 @@ describe('browser fallbacks when the ground refuses a record', () => {
   }, 30_000);
 
   test('a knockout keeps in the backpack whatever the ground refuses', async () => {
-    const { client } = await createClient();
+    const { client, pos } = await createClient();
     fillWorld();
     patchTown({ inventory: inventoryWith(timber(4), { kind: 'item', itemId: 'stone', qty: 2 }), poise: 1, staggeredUntil: 0 });
-    deliver({ type: 'strike', actorId: 'other:self', targetActorId: client.debug().selfId, damage: 20, pos: { x: 0, y: 0, z: 0 }, chunk: '0_0' });
+    deliver({ type: 'strike', actorId: 'other:self', targetActorId: client.debug().selfId, damage: 20, pos: { x: pos.x, y: 0, z: pos.z }, chunk: '0_0' });
     expect(useTownStore.getState().staggeredUntil).toBeGreaterThan(0);
     expect(total(bag(), 'timber')).toBe(4);
     expect(total(bag(), 'stone')).toBe(2);
+    patchTown({ hp: 10 });
+    deliver({ type: 'strike', actorId: 'other:self', targetActorId: client.debug().selfId, damage: 20, pos: { x: pos.x, y: 0, z: pos.z }, chunk: '0_0' });
+    expect(useTownStore.getState().vitalState).toBe('downed');
+    expect(client.self.pose).toBe('down');
   }, 30_000);
 
   test('crawling home keeps in the backpack whatever the ground refuses', async () => {

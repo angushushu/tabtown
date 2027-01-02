@@ -89,6 +89,27 @@ const raySphereHitDist = (
   return clamped;
 };
 
+/** 射线进入球面的距离（不含辅助瞄准余量）；没有真正穿过球体时返回 null。 */
+const raySphereEntryDist = (ray: Ray3, cx: number, cy: number, cz: number, radius: number, maxReach: number): number | null => {
+  const closest = raySphereHitDist(ray, cx, cy, cz, radius, maxReach);
+  if (closest === null) return null;
+  const len = Math.hypot(ray.direction.x, ray.direction.y, ray.direction.z);
+  const perpSq = (ray.origin.x + (ray.direction.x / len) * closest - cx) ** 2
+    + (ray.origin.y + (ray.direction.y / len) * closest - cy) ** 2
+    + (ray.origin.z + (ray.direction.z / len) * closest - cz) ** 2;
+  return Math.max(0, closest - Math.sqrt(Math.max(0, radius * radius - perpSq)));
+};
+
+/** 射线与物件真实碰撞体的进入距离。碰撞体不是立体（地毯、遗物）时返回 null，由判定球兜底。 */
+const rayColliderHit = (ray: Ray3, a: SemanticArtifact, groundY: number, maxReach: number): number | null => {
+  const collider = resolveArtifactCollider(a);
+  if (!a.pos || !('shape' in collider) || collider.shape === 'multi') return null;
+  const halfW = collider.shape === 'obb' ? collider.halfW : collider.radius;
+  const halfD = collider.shape === 'obb' ? collider.halfD : collider.radius;
+  const rot = collider.shape === 'obb' ? collider.rot : 0;
+  return rayWallPanelHit(ray, a.pos.x, groundY + collider.height / 2, a.pos.z, halfW, collider.height / 2, halfD, rot, maxReach);
+};
+
 const rayObbHitDist = (
   ray: Ray3,
   cx: number,
@@ -330,13 +351,16 @@ export const resolveCrosshairTarget = (input: {
   const now = input.now ?? Date.now();
   const camMax = maxReach + 6; // allows 3D over-shoulder camera behind player to reach <= maxReach from player
   const hintSpan = input.includeOutOfReach ? CROSSHAIR_OUT_OF_REACH_HINT_M : 0;
-  let best: { target: CrosshairTarget; rayDist: number } | null = null;
+  let best: { target: CrosshairTarget; rayDist: number; isExact: boolean } | null = null;
   let nearMiss: { target: CrosshairTarget; rayDist: number; gap: number } | null = null;
 
-  const consider = (target: CrosshairTarget, rayDist: number, reach: number) => {
+  // 真正穿过物体的射线永远优先；辅助瞄准只在什么都没打中时兜底，
+  // 否则旁边物件放宽后的判定球会抢走正对着的目标。
+  const consider = (target: CrosshairTarget, rayDist: number, reach: number, isExact = true) => {
     const gap = target.dist - reach;
     if (gap <= 1e-9) {
-      if (!best || rayDist < best.rayDist) best = { target, rayDist };
+      const wins = !best || (isExact === best.isExact ? rayDist < best.rayDist : isExact);
+      if (wins) best = { target, rayDist, isExact };
       return;
     }
     if (!input.includeOutOfReach) return;
@@ -344,6 +368,11 @@ export const resolveCrosshairTarget = (input: {
     if (!nearMiss || gap < nearMiss.gap - 1e-9 || (Math.abs(gap - nearMiss.gap) <= 1e-9 && rayDist < nearMiss.rayDist)) {
       nearMiss = { target: miss, rayDist, gap };
     }
+  };
+  const considerSphere = (target: CrosshairTarget, x: number, y: number, z: number, radius: number, reach: number) => {
+    const exact = raySphereEntryDist(input.ray, x, y, z, radius, camMax);
+    const rayD = exact ?? raySphereHitDist(input.ray, x, y, z, radius + assist, camMax);
+    if (rayD !== null) consider(target, rayD, reach, exact !== null);
   };
   const distFromPlayer = (x: number, z: number) =>
     Math.hypot(x - input.playerPos.x, z - input.playerPos.z);
@@ -370,18 +399,20 @@ export const resolveCrosshairTarget = (input: {
       const reach = REACH.portal;
       const dPlayer = distFromPlayer(a.pos.x, a.pos.z);
       if (dPlayer > reach + hintSpan) continue;
-      const rayD = rayObbHitDist(
+      const gateHit = (pad: number) => rayObbHitDist(
         input.ray,
-        a.pos.x,
-        h(a.pos.x, a.pos.z) + 1.75,
-        a.pos.z,
-        2.15 + assist,
-        1.85 + assist,
-        0.95 + assist,
+        a.pos!.x,
+        h(a.pos!.x, a.pos!.z) + 1.75,
+        a.pos!.z,
+        2.15 + pad,
+        1.85 + pad,
+        0.95 + pad,
         a.rot ?? 0,
         camMax,
       );
-      if (rayD !== null) consider({ kind: 'artifact', id: a.artifactId, artifact: a, dist: dPlayer }, rayD, reach);
+      const exact = gateHit(0);
+      const rayD = exact ?? gateHit(assist);
+      if (rayD !== null) consider({ kind: 'artifact', id: a.artifactId, artifact: a, dist: dPlayer }, rayD, reach, exact !== null);
       continue;
     }
     const reach = resolveInteractionRadius(a);
@@ -390,38 +421,35 @@ export const resolveCrosshairTarget = (input: {
     const { r, midY, topY } = artifactHitRadius(a);
     const groundY = h(a.pos.x, a.pos.z);
     const hitAt = (y: number) => raySphereHitDist(input.ray, a.pos!.x, groundY + y, a.pos!.z, r + assist, camMax);
-    const rayD = hitAt(midY) ?? (topY === undefined ? null : hitAt(topY));
-    if (rayD !== null) consider({ kind: 'artifact', id: a.artifactId, artifact: a, dist: dPlayer }, rayD, reach);
+    const exact = rayColliderHit(input.ray, a, groundY, camMax);
+    const rayD = exact ?? hitAt(midY) ?? (topY === undefined ? null : hitAt(topY));
+    if (rayD !== null) consider({ kind: 'artifact', id: a.artifactId, artifact: a, dist: dPlayer }, rayD, reach, exact !== null);
   }
 
   for (const cont of input.containers ?? []) {
     if (cont.durability <= 0) continue;
     const dPlayer = distFromPlayer(cont.pos.x, cont.pos.z);
     if (dPlayer > REACH.container + hintSpan) continue;
-    const rayD = raySphereHitDist(input.ray, cont.pos.x, h(cont.pos.x, cont.pos.z) + 0.45, cont.pos.z, 0.58 + assist, camMax);
-    if (rayD !== null) consider({ kind: 'container', id: cont.id, container: cont, dist: dPlayer }, rayD, REACH.container);
+    considerSphere({ kind: 'container', id: cont.id, container: cont, dist: dPlayer }, cont.pos.x, h(cont.pos.x, cont.pos.z) + 0.45, cont.pos.z, 0.58, REACH.container);
   }
 
   for (const g of input.groundItems ?? []) {
     const dPlayer = distFromPlayer(g.pos.x, g.pos.z);
     if (dPlayer > REACH.pickup + hintSpan) continue;
-    const rayD = raySphereHitDist(input.ray, g.pos.x, h(g.pos.x, g.pos.z) + 0.25, g.pos.z, 0.4 + assist, camMax);
-    if (rayD !== null) consider({ kind: 'ground_item', id: g.id, item: g, dist: dPlayer }, rayD, REACH.pickup);
+    considerSphere({ kind: 'ground_item', id: g.id, item: g, dist: dPlayer }, g.pos.x, h(g.pos.x, g.pos.z) + 0.25, g.pos.z, 0.4, REACH.pickup);
   }
 
   for (const crop of input.crops) {
     const dPlayer = distFromPlayer(crop.x, crop.z);
     if (dPlayer > REACH.crop + hintSpan) continue;
-    const rayD = raySphereHitDist(input.ray, crop.x, h(crop.x, crop.z) + 0.35, crop.z, 0.5 + assist, camMax);
-    if (rayD !== null) consider({ kind: 'crop', id: crop.id, crop, dist: dPlayer }, rayD, REACH.crop);
+    considerSphere({ kind: 'crop', id: crop.id, crop, dist: dPlayer }, crop.x, h(crop.x, crop.z) + 0.35, crop.z, 0.5, REACH.crop);
   }
 
   for (const animal of input.animals) {
     if (!animal.alive) continue;
     const dPlayer = distFromPlayer(animal.x, animal.z);
     if (dPlayer > REACH.animal + hintSpan) continue;
-    const rayD = raySphereHitDist(input.ray, animal.x, h(animal.x, animal.z) + 0.5, animal.z, 0.52 + assist, camMax);
-    if (rayD !== null) consider({ kind: 'animal', id: animal.id, animal, dist: dPlayer }, rayD, REACH.animal);
+    considerSphere({ kind: 'animal', id: animal.id, animal, dist: dPlayer }, animal.x, h(animal.x, animal.z) + 0.5, animal.z, 0.52, REACH.animal);
   }
 
   for (const actor of input.actors) {
@@ -431,22 +459,19 @@ export const resolveCrosshairTarget = (input: {
     if (dPlayer > reach + hintSpan) continue;
     const isDowned = actor.vitalState === 'downed' || actor.hp === 0;
     const midY = isDowned ? 0.35 : 0.95;
-    const rayD = raySphereHitDist(input.ray, actor.pos.x, h(actor.pos.x, actor.pos.z) + actor.pos.y + midY, actor.pos.z, 0.55 + assist, camMax);
-    if (rayD !== null) consider({ kind: 'actor', id: actor.id, actor, isDowned, dist: dPlayer }, rayD, reach);
+    considerSphere({ kind: 'actor', id: actor.id, actor, isDowned, dist: dPlayer }, actor.pos.x, h(actor.pos.x, actor.pos.z) + actor.pos.y + midY, actor.pos.z, 0.55, reach);
   }
 
   for (const node of input.nodes ?? []) {
     const dPlayer = distFromPlayer(node.pos.x, node.pos.z);
     if (dPlayer > REACH.gather + hintSpan) continue;
-    const rayD = raySphereHitDist(input.ray, node.pos.x, h(node.pos.x, node.pos.z) + 0.65, node.pos.z, 0.65 + assist, camMax);
-    if (rayD !== null) consider({ kind: 'node', id: node.nodeId, node, dist: dPlayer }, rayD, REACH.gather);
+    considerSphere({ kind: 'node', id: node.nodeId, node, dist: dPlayer }, node.pos.x, h(node.pos.x, node.pos.z) + 0.65, node.pos.z, 0.65, REACH.gather);
   }
 
   for (const spot of input.spots ?? []) {
     const dPlayer = distFromPlayer(spot.x, spot.z);
     if (dPlayer > spot.reach + hintSpan) continue;
-    const rayD = raySphereHitDist(input.ray, spot.x, h(spot.x, spot.z) + 0.6, spot.z, 0.7 + assist, camMax);
-    if (rayD !== null) consider({ kind: 'spot', id: spot.id, key: spot.key, pos: { x: spot.x, z: spot.z }, dist: dPlayer }, rayD, spot.reach);
+    considerSphere({ kind: 'spot', id: spot.id, key: spot.key, pos: { x: spot.x, z: spot.z }, dist: dPlayer }, spot.x, h(spot.x, spot.z) + 0.6, spot.z, 0.7, spot.reach);
   }
 
   if (best) return (best as { target: CrosshairTarget }).target;

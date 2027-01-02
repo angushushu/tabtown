@@ -141,6 +141,10 @@ export interface AgentDeps {
     }>,
   ) => ActionOutcome;
   inventoryOf?: (actor: ActorRuntime) => import('../../packages/core/src/protocol/items').ActorInventory;
+  /** other 最近打过 victim */
+  isHostile?: (victimId: string, otherId: string) => boolean;
+  /** 倒地或失衡：只能原地躺着，最多呼救 */
+  isHelpless?: (actor: ActorRuntime) => boolean;
   /** 一次代理推理完成 */
   onProxyReply: (request: ProxyRequest) => void;
   onProxyFailed: (request: ProxyRequest) => void;
@@ -173,6 +177,7 @@ export const createAgentController = (deps: AgentDeps) => {
     nodeReadyAt: deps.nodeReadyAt,
     isHushed: () => budget.isSpent(Date.now()),
     ...(deps.inventoryOf ? { inventoryOf: deps.inventoryOf } : {}),
+    ...(deps.isHostile ? { isHostile: deps.isHostile } : {}),
   });
   const sprites = createSprites({
     peerId, device: deps.device, zone, builder, keeper: deps.keeper, senses, chunk: deps.chunk, broadcast: deps.broadcast, syncActorIds: deps.syncActorIds,
@@ -470,6 +475,7 @@ export const createAgentController = (deps: AgentDeps) => {
       case 'feed_animal':
       case 'collect_animal':
       case 'hunt_animal':
+      case 'strike_actor':
       case 'restore_relic':
         return deps.survivalAs?.(actor, action);
       case 'assist_haul':
@@ -556,8 +562,27 @@ export const createAgentController = (deps: AgentDeps) => {
     }
   };
 
+  const dropErrand = (p: Puppet) => {
+    Object.assign(p, { target: null, route: [], deferred: undefined, activeNavTargetId: undefined });
+    p.errands.clear();
+  };
+
+  /** 挨了打：放下手头的事，立刻重新看一眼周围再做决定 */
+  const onAttacked = (victimId: string, detail: string) => {
+    const puppet = puppets.get(victimId);
+    if (!puppet) return;
+    dropErrand(puppet);
+    puppet.lastActionResult = `ATTACKED: ${detail}`.slice(0, 256);
+    if (!puppet.proxyPending) send({ type: 'perceive', perceptions: [perceive(puppet)] });
+  };
+
   // The worker may return [goto, tool] in one decision. Never run the tool before arrival.
   const dispatch = (p: Puppet, actions: AgentAction[]) => {
+    if (deps.isHelpless?.(p.actor)) {
+      dropErrand(p);
+      actions.filter((a) => a.type === 'distress_call' || a.type === 'thought_trace').forEach((a) => perform(p, a));
+      return;
+    }
     const walk = actions.find(a => a.type === 'goto');
     const tool = actions.find(a => a.type !== 'finish_haul' && actionTarget(a));
     if (walk?.type === 'goto' && !walk.targetId && tool) {
@@ -836,6 +861,7 @@ export const createAgentController = (deps: AgentDeps) => {
       }
     },
     onBeckon,
+    onAttacked,
     celebrate,
     /** 切换为独立主权身份时立即更新，不依赖重启 */
     hosts: (actorId: string) => puppets.has(actorId),
@@ -881,6 +907,11 @@ export const createAgentController = (deps: AgentDeps) => {
           deps.broadcast(toConvSignalPayload(puppet.actor.id, bye));
           // P1-16: the local human walking out of the 8m conversation range gets an explicit hint.
           if (bye.reason === 'out_of_range' && bye.partnerId === self.id) showToast(t('你走远了，对话结束'));
+        }
+        if (deps.isHelpless?.(puppet.actor)) {
+          if (puppet.target) dropErrand(puppet);
+          animate(puppet, false, now);
+          continue;
         }
         const speed = AGENT_SPEED * (puppet.isSlow ? SLOW_RATIO : 1);
         const targetId = puppet.activeNavTargetId ?? puppet.errands.current()?.targetId;

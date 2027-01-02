@@ -42,6 +42,7 @@ export const NativeCard = ({ native }: { native: NativeSwarmHarness }) => {
           <dt>{t('赞助券')}</dt><dd>{native.sponsorClaimIds.length}</dd>
         </dl>
         <div className="row wrap">
+          <button type="button" data-testid="attack-actor" onClick={() => { const err = town.strikeActor(native.nativeId); if (err) showToast(err); }}>{t('攻击')}</button>
           <button type="button" onClick={sponsor}>{t('赞助算力券')}</button>
           <button type="button" aria-pressed={isPreferred} disabled={isPreferred} onClick={prefer}>{t('优先公益托管')}</button>
           {host && host !== town.peerId && (

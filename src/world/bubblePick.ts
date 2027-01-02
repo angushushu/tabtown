@@ -5,7 +5,7 @@ import { heightAt } from './relief';
 
 // Only render local translations of known codes. Never draw arbitrary remote labels.
 const ACTIVITIES = new Map([
-  ['walking', '🚶 ' + t('赶路中')], ['farming', '🌾 ' + t('照料农田')], ['watering', '💧 ' + t('浇水中')],
+  ['walking', '🚶 ' + t('赶路中')], ['farming', '🌾 ' + t('照料农田')], ['fighting', '⚔️ ' + t('还手中')], ['hunting', '🏹 ' + t('打猎中')], ['watering', '💧 ' + t('浇水中')],
   ['gathering', '🧺 ' + t('采集材料')], ['cooking', '🍲 ' + t('料理中')], ['crafting', '🛠️ ' + t('制作中')],
   ['reading', '📖 ' + t('整理书架')], ['resting', '🪑 ' + t('小憩中')], ['chatting', '💬 ' + t('交谈中')],
   ['music', '🎵 ' + t('演奏中')], ['repairing', '🔧 ' + t('修缮中')], ['hauling', '📦 ' + t('搬运中')],

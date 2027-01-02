@@ -81,3 +81,31 @@ test('Tab toggles the connection overlay and target switching has its own key', 
   const taken = Object.entries(KEYMAP).filter(([, b]) => (b.codes as readonly string[]).some((c) => (KEYMAP.switchTarget.codes as readonly string[]).includes(c)));
   expect(taken.map(([k]) => k)).toEqual(['switchTarget']);
 });
+
+describe('the crosshair picks what it is actually pointing at', () => {
+  const aimAt = (id: string, from: { dx: number; dz: number }) => {
+    const target = byCatalog(id).pos!;
+    const origin = { x: target.x + from.dx, y: 1.62, z: target.z + from.dz };
+    return resolveCrosshairTarget({
+      ray: { origin, direction: { x: -from.dx, y: 0.9 - origin.y, z: -from.dz } }, playerPos: { ...origin, y: 0 },
+      artifacts: seeds, actors: [], crops: [], animals: [],
+    })?.id;
+  };
+
+  test.each([
+    ['front', 0, 1.8], ['front right, past the market stall', 0.69, 1.66], ['behind the lamp', 1.66, -0.69],
+    ['front left, past the desk', -1.27, 1.27], ['back', 0, -1.8],
+  ])('neighbours never steal the piano from the %s', (_, dx, dz) => {
+    expect(aimAt('upright_piano', { dx, dz })).toBe(byCatalog('upright_piano').artifactId);
+  });
+
+  test('a near miss still snaps to the closest object', () => {
+    const lamp = seeds.find((a) => a.propKind === 'lamp')!;
+    const { x, z } = lamp.pos!;
+    const hit = resolveCrosshairTarget({
+      ray: { origin: { x: x + 0.5, y: 1.5, z: z + 1.8 }, direction: { x: 0, y: 0, z: -1 } }, playerPos: { x: x + 0.5, y: 0, z: z + 1.8 },
+      artifacts: [lamp], actors: [], crops: [], animals: [],
+    });
+    expect(hit?.id).toBe(lamp.artifactId);
+  });
+});

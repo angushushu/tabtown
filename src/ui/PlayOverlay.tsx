@@ -310,7 +310,7 @@ export const useNearbyPrompt = () => {
     if (held && isFavoriteFood(animal.species, held)) return { icon: '❤', shortLabel: t('喂食'), text: t('喂{0}（繁殖）', name) };
     if (yieldReady(animal, Date.now()) && animal.species === 'sheep') return { icon: '☁', shortLabel: t('剪毛'), text: t('剪羊毛') };
     if (yieldReady(animal, Date.now()) && animal.species === 'chicken') return { icon: '🥚', shortLabel: t('捡蛋'), text: t('捡鸡蛋') };
-    return { icon: '🐾', shortLabel: name, text: t('{0}打猎 · 手持爱吃的食物可喂', keyLabel('pointerPrimary')) };
+    return { icon: '🐾', shortLabel: name, text: t('{0}攻击 · 手持爱吃的食物可喂', keyLabel(isMcCameraMode(useTownStore.getState().cameraMode) ? 'pointerPrimary' : 'attack')) };
   }
   if (nearby === 'plant') {
     return { icon: '🌱', shortLabel: t('播种'), text: t('播种') };

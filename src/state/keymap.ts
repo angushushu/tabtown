@@ -44,6 +44,8 @@ export const KEYMAP = {
   meshOverlay: { codes: ['Tab', 'KeyM'], label: 'Tab' },
   chat: { codes: ['Enter'], label: 'Enter' },
   distress: { codes: ['KeyH'], label: 'H' },
+  /** 攻击够得着的最近活物；2.5D 的主要攻击键，其它视角也可用（准星左键更精确）。 */
+  attack: { codes: ['KeyK'], label: 'K' },
   /** P1-7：2.5D 下切换当前高亮目标。 */
   switchTarget: { codes: ['KeyT'], label: 'T' },
   cancel: { codes: ['Escape'], label: 'Esc' },

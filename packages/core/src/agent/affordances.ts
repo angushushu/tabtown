@@ -88,6 +88,8 @@ export type AffordanceKind =
   | 'water_crop'
   | 'feed_animal'
   | 'collect_animal_yield'
+  | 'strike_actor'
+  | 'hunt_animal'
   | 'station_insert'
   | 'station_take'
   | 'craft_recipe'
@@ -146,6 +148,8 @@ export const HEADLESS_AFFORDANCE_TAP_TOOLS: ReadonlySet<string> = new Set<string
   'plant_crop',
   'feed_animal',
   'collect_animal',
+  'strike',
+  'hunt_animal',
   'mutate_artifact',
   'create_artifact',
   'build_blueprint',
@@ -164,6 +168,8 @@ export interface AffordanceNearbyActor {
   dist: number;
   pos: { x: number; z: number };
   vitalState?: string;
+  /** Hit this citizen within `HOSTILE_MEMORY_MS`. */
+  hostile?: boolean;
 }
 
 export interface AffordanceArtifact {
@@ -578,13 +584,18 @@ export const buildArtifactMenu = (
   return list.slice(0, MAX_ARRIVED_AFFORDANCES).map((opt, index) => ({ ...opt, index }));
 };
 
+/** Below this hunger a citizen without food may hunt (shared with the browser FSM). */
+export const HUNT_HUNGER = 55;
+/** An attacker farther than this has backed off and is not chased. */
+export const COUNTER_ATTACK_RANGE_M = 8;
+
 const PLANNING_EXCLUDED_KINDS: ReadonlySet<AffordanceKind> = new Set<AffordanceKind>([
   'station_insert', 'station_take', 'gramophone_eject', 'start_haul',
 ]);
 
 /** Planning menu layers: urgent → coop → talk → local. Landmarks and others are layered separately. */
 const PLANNING_LAYERS: Record<'urgent' | 'coop' | 'talk' | 'local', readonly AffordanceKind[]> = {
-  urgent: ['revive_actor', 'consume_item'],
+  urgent: ['revive_actor', 'strike_actor', 'consume_item'],
   coop: ['finish_haul', 'assist_haul', 'repair_artifact'],
   talk: ['reply', 'greet'],
   local: [
@@ -820,6 +831,9 @@ export const pickSmallvilleArtifact = <T extends AffordanceArtifact>(
   return list.find((a) => a.arena && preferred.includes(a.arena)) ?? list[0];
 };
 
+const isGramophonePlaying = (a: AffordanceArtifact): boolean =>
+  a.isPlaying === true || (a.stationSummary?.startsWith('Gramophone [playing') ?? false);
+
 /**
  * Generates up to 8 high-salience legal affordances ranked:
  * survival/rescue > hauling/repair > direct chat/echo > Lost Media/stations > ecology/workstations >
@@ -864,6 +878,17 @@ export const buildCoreAffordances = (
       itemId: reviveItem,
       x: downed.pos.x,
       z: downed.pos.z,
+    });
+  }
+  const attacker = me.nearby.find((n) => n.hostile && n.vitalState !== 'downed' && n.dist <= COUNTER_ATTACK_RANGE_M);
+  if (attacker) {
+    push({
+      kind: 'strike_actor',
+      label: `Strike back at ${escapeUntrustedWorldText(attacker.name, 20)}, who attacked you`,
+      targetId: attacker.id,
+      targetName: attacker.name,
+      x: attacker.pos.x,
+      z: attacker.pos.z,
     });
   }
   if ((me.hunger ?? 100) < 45 || (me.hp ?? 100) < 55) {
@@ -929,8 +954,9 @@ export const buildCoreAffordances = (
     const isEmpty = !gramophone.relic && (gramophone.stationSummary?.includes('[empty]') ?? false);
     if (isEmpty && discSlot) {
       push({ kind: 'gramophone_insert', label: `Play disc "${escapeUntrustedWorldText(discSlot.relicTitle ?? 'disc', 24)}" on Gramophone`, artifact: gramophone, slotIndex: discSlot.slotIndex });
-    } else if (!isEmpty) {
-      push({ kind: 'gramophone_toggle', label: `${gramophone.isPlaying ? 'Pause' : 'Play'} Gramophone`, artifact: gramophone });
+    } else if (!isEmpty && !isGramophonePlaying(gramophone)) {
+      // A record someone is listening to is left alone: residents only start silent machines.
+      push({ kind: 'gramophone_toggle', label: 'Play Gramophone', artifact: gramophone });
       push({ kind: 'gramophone_eject', label: 'Eject disc from Gramophone', artifact: gramophone });
     }
   }
@@ -967,6 +993,11 @@ export const buildCoreAffordances = (
   if (hungryBeast && animalFood) {
     push({ kind: 'feed_animal', label: `Feed ${hungryBeast.species} with ${animalFood}`, targetId: hungryBeast.id, itemId: animalFood, x: hungryBeast.x, z: hungryBeast.z });
   }
+  // Hunting is for the hungry with nothing to eat; menus never suggest it as idle work.
+  const prey = (me.hunger ?? 100) < HUNT_HUNGER && !pack.some((id) => (FOOD_ITEMS as readonly string[]).includes(id))
+    ? me.fauna?.find((a) => a.adult && a.dist <= 12)
+    : undefined;
+  if (prey) push({ kind: 'hunt_animal', label: `Hunt ${prey.species} for meat`, targetId: prey.id, x: prey.x, z: prey.z });
   const stove = (me.artifacts ?? []).find((a) => a.catalogId === 'cooking_stove' && a.dist <= 12);
   if (stove?.stationSummary && !stove.stationSummary.includes('output=empty')) {
     push({ kind: 'station_take', label: 'Take cooked output from stove', artifact: stove, stationSlot: 'output' });
@@ -1481,6 +1512,14 @@ export const mapAffordanceToTapTool = (
       if (!option.targetId) return null;
       return approachIfFar(selfPos, option.x, option.z, reachFor(option.kind))
         ?? { tool: 'collect_animal', args: { animalId: option.targetId } };
+    case 'strike_actor':
+      if (!option.targetId) return null;
+      return approachIfFar(selfPos, option.x, option.z, reachFor(option.kind))
+        ?? { tool: 'strike', args: { targetActorId: option.targetId } };
+    case 'hunt_animal':
+      if (!option.targetId) return null;
+      return approachIfFar(selfPos, option.x, option.z, reachFor(option.kind))
+        ?? { tool: 'hunt_animal', args: { animalId: option.targetId } };
     case 'station_insert':
       if (!option.artifact || !option.itemId) return null;
       return approachIfFar(selfPos, option.artifact.x, option.artifact.z, reachFor(option.kind))

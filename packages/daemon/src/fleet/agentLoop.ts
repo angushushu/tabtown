@@ -6,7 +6,12 @@ import {
   bindPlanAnchors,
   buildDeterministicDayPlan,
   cleanAgentSpeech,
+  clipAtSentence,
+  extractThinking,
+  stripThinking,
+  TRACE_SUMMARY_WIRE_CHARS,
   ConversationManager,
+  COUNTER_ATTACK_RANGE_M,
   createErrandTracker,
   createKnownLandmarkStore,
   destinationOf,
@@ -129,6 +134,7 @@ type NearbyPeer = {
   pos?: { x: number; z: number };
   pose?: string;
   vitalState?: string | null;
+  hostile?: boolean;
 };
 
 const peerList = (nearby: NearbyPeer[]): Citizen[] => nearby.map(p => ({
@@ -447,6 +453,7 @@ const collectSnapshotParts = (
     dist: typeof p.dist === 'number' ? p.dist : 99,
     pos: { x: Number(p.pos?.x ?? sx), z: Number(p.pos?.z ?? sz) },
     ...(p.vitalState ? { vitalState: p.vitalState } : {}),
+    ...(p.hostile ? { hostile: true } : {}),
   }));
 
   const fadedRelics: AffordanceFadedRelic[] = Array.isArray(archiveRaw)
@@ -635,8 +642,12 @@ const citizenView = (
   const forage = opts.useArrival === true ? planForageStep(me, { now, headless: true }) : null;
   let yieldedToPlanning = false;
   let affordances: CoreAffordanceOption[];
+  const isThreatened = me.nearby.some((n) => n.hostile && n.vitalState !== 'downed' && n.dist <= COUNTER_ATTACK_RANGE_M);
   if (!menuArtifact) {
     affordances = buildPlanning();
+  } else if (isThreatened) {
+    affordances = buildPlanning();
+    yieldedToPlanning = true;
   } else if (opts.useArrival === true && forage !== null) {
     affordances = buildPlanning();
     yieldedToPlanning = true;
@@ -813,6 +824,19 @@ export interface AgentLoopOptions {
   onLog?: (message: string) => void;
 }
 
+/** Public trace for one decision: the model's own words first, otherwise the action it settled on. */
+export const traceSummaryOf = (thought: string | null | undefined, action: { tool: string; args: Record<string, unknown> } | undefined): string => {
+  const words = thought ? clipAtSentence(stripThinking(thought).trim(), TRACE_SUMMARY_WIRE_CHARS) : '';
+  if (words || !action) return words;
+  const { action: verb, artifactId, targetId, targetName, plotId, nodeId, animalId, targetActorId, x, z } = action.args;
+  const target = targetName ?? artifactId ?? targetId ?? plotId ?? nodeId ?? animalId ?? targetActorId
+    ?? (typeof x === 'number' && typeof z === 'number' ? `(${x.toFixed(1)}, ${z.toFixed(1)})` : '');
+  return `${typeof verb === 'string' ? verb : action.tool} ${String(target)}`.trim().slice(0, TRACE_SUMMARY_WIRE_CHARS);
+};
+
+/** Blows arrive every 1.2 s; one reconsideration per gap is enough and bounds model spend. */
+const ATTACK_WAKE_GAP_MS = 5_000;
+
 const summarizeAction = (tool: string, args: Record<string, unknown>, ok: boolean, error?: string): string => {
   if (!ok) return `${tool} skipped (${error ?? 'rejected'})`;
   switch (tool) {
@@ -848,6 +872,8 @@ interface Wake {
 
 export interface TickOptions {
   targetActorId?: string;
+  /** Woken by a landed strike: drop the current errand and decide again right now. */
+  isUnderAttack?: boolean;
   priority?: InferencePriority;
   triggeredByChat?: boolean;
   urgentSpeaker?: string;
@@ -855,6 +881,7 @@ export interface TickOptions {
 }
 
 const triggerOf = (opts: TickOptions): BrainTrigger => {
+  if (opts.isUnderAttack) return 'autonomous';
   if (opts.priority === INFERENCE_PRIORITY.humanDirect) return 'human_direct';
   if (opts.priority === INFERENCE_PRIORITY.proxyService) return 'proxy_request';
   if (opts.priority === INFERENCE_PRIORITY.activeDialogue || opts.triggeredByChat) return 'active_dialogue';
@@ -877,6 +904,7 @@ export const createAutonomousAgentLoop = (opts: AgentLoopOptions) => {
   const brain = opts.brain ?? createStandardBrain({ allowedTools: HEADLESS_AFFORDANCE_TAP_TOOLS, maxTokens });
   const seenChatKeys = new Set<string>();
   let pendingWake: Wake | null = null;
+  let lastAttackWakeAt = -Infinity;
   let lastPlanAt = 0;
   let lastReflectedAt = 0;
   let predictionErrorNotes: string[] = [];
@@ -960,8 +988,9 @@ export const createAutonomousAgentLoop = (opts: AgentLoopOptions) => {
     const now = mind.now();
     try {
       if (mind.proxyPending && trigger === 'autonomous') return false;
+      if (tickOpts.isUnderAttack) mind.errands.clear();
       const activeErrand = mind.errands.current();
-      if (!activeErrand && trigger === 'autonomous') {
+      if (!activeErrand && trigger === 'autonomous' && !tickOpts.isUnderAttack) {
         const walking = opts.citizen.readResource('town://self') as { navigation?: unknown } | null;
         if (walking?.navigation) return false;
       }
@@ -1018,10 +1047,13 @@ export const createAutonomousAgentLoop = (opts: AgentLoopOptions) => {
         now,
       };
 
+      let inlineThought: string | null = null;
       const decision = await brain.tick(tickInput, {
         generate: async (messages, tokens) => {
           try {
-            return await opts.llmQueue.run(() => opts.generate(messages, tokens), { priority });
+            const raw = await opts.llmQueue.run(() => opts.generate(messages, tokens), { priority });
+            inlineThought = extractThinking(raw).thought;
+            return raw;
           } catch (err) {
             if (trigger === 'autonomous' && hasSurvival && !stopped) {
               opts.onLog?.(`llm error (${err instanceof Error ? err.message : String(err)}), using survival fallback`);
@@ -1074,7 +1106,15 @@ export const createAutonomousAgentLoop = (opts: AgentLoopOptions) => {
           decision.errand = resolved.errand;
         }
       }
+      const publishTrace = async (chosen: typeof action): Promise<void> => {
+        const summary = traceSummaryOf(decision.epistemicUpdate?.thought ?? inlineThought, chosen);
+        if (!summary) return;
+        await opts.citizen.callTool('emit_thought_trace', {
+          summary, activeGoal: currentBlock?.goal ?? chosen?.tool ?? 'observing',
+        });
+      };
       if (!action) {
+        await publishTrace(undefined);
         opts.onLog?.(`peers=${parts.snapshot.nearbyPeers.length} · idle (${decision.epistemicUpdate ? 'epistemic_only' : decision.rawReason ?? 'empty'})`);
         return Boolean(decision.epistemicUpdate);
       }
@@ -1104,6 +1144,7 @@ export const createAutonomousAgentLoop = (opts: AgentLoopOptions) => {
           if (first && first !== 'unreachable') action = first;
         }
       }
+      await publishTrace(action);
       const res = await opts.citizen.callTool(action.tool, action.args);
       if (res.ok && action.tool === 'say' && (trigger === 'active_dialogue' || trigger === 'autonomous')) {
         mind.conversation.sent(String(action.args.targetActorId), String(action.args.text), mind.now());
@@ -1184,15 +1225,27 @@ export const createAutonomousAgentLoop = (opts: AgentLoopOptions) => {
     return true;
   };
 
+  /** Being hit cannot wait for the next scheduled tick. */
+  const notifyAttacked = (): void => {
+    if (stopped || ticking || mind.now() - lastAttackWakeAt < ATTACK_WAKE_GAP_MS) return;
+    lastAttackWakeAt = mind.now();
+    void tickOnce({ priority: INFERENCE_PRIORITY.activeDialogue, isUnderAttack: true });
+  };
+  let offAttacked: (() => void) | undefined;
+
   return {
     brainId: brain.id,
     start: () => {
       stopped = false;
+      offAttacked?.();
+      offAttacked = opts.citizen.onAttacked?.(notifyAttacked);
       schedule(opts.initialDelayMs ?? 1_500);
     },
     stop: () => {
       stopped = true;
       pendingWake = null;
+      offAttacked?.();
+      offAttacked = undefined;
       mind.conversation.dispose();
       if (timer) {
         clearTimeout(timer);

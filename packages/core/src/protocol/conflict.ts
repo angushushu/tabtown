@@ -21,6 +21,11 @@ export const STAMINA_REGEN_PER_SEC = 10;
 export const POISE_REGEN_DELAY_MS = 3_500;
 export const STAGGER_DURATION_MS = 20_000;
 
+/** Extra reach a victim grants the attacker's signed position to absorb interpolation and network lag. */
+export const STRIKE_HIT_SLACK_M = 2;
+/** How long a citizen remembers who hit it; only remembered attackers are offered as a counter-attack target. */
+export const HOSTILE_MEMORY_MS = 90_000;
+
 export const DAMAGE_PROP_RANGE_M = REACH.damageProp;
 export const DAMAGE_PROP_COOLDOWN_MS = 450;
 export const DAMAGE_PROP_STAMINA_COST = 15;

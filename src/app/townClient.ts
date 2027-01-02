@@ -130,7 +130,7 @@ import { browserArtifactCopy, browserItemLabel } from '../agent/artifactText';
 import { itemName } from './itemCopy';
 import { actorDisplayName } from './actorCopy';
 import type { EngineConfig } from '../agent/types';
-import { clipAtSentence, stripThinking, TRACE_SUMMARY_LOCAL_CHARS, TRACE_SUMMARY_WIRE_CHARS } from '../../packages/core/src/thinking';
+import { clipAtSentence, stripThinking, TRACE_REPLAY_COUNT, TRACE_SUMMARY_LOCAL_CHARS, TRACE_SUMMARY_WIRE_CHARS } from '../../packages/core/src/thinking';
 import { kvSet } from '../crypto/idb';
 import { closeStartupWrites, isStartupWriteClosed } from '../crypto/writeGate';
 import { sanitizeName, saveIdentity, type Identity } from '../crypto/identity';
@@ -219,7 +219,7 @@ import {
 } from '../../packages/core/src/protocol/ecology';
 import { isPlantableGround } from '../world/layout';
 import { poseOf, setWaypoint, syncSeedPoses } from '../world/ecologyRuntime';
-import { consumeFromPack, craftWorkbenchRecipe, decaySelf, hurt, insertSmelterSlot, stationOf, takeSmelterSlot, validateRevive, vitalsFromStore, addSlotToInventory as addStack } from './survival';
+import { consumeFromPack, craftWorkbenchRecipe, decaySelf, insertSmelterSlot, stationOf, takeSmelterSlot, validateRevive, vitalsFromStore, addSlotToInventory as addStack } from './survival';
 import {
   buildIncidentEvidence,
   createPoiseTracker,
@@ -233,12 +233,8 @@ import {
   POISE_REGEN_DELAY_MS,
   POISE_REGEN_PER_SEC,
   propDamageFor,
-  STAGGER_DURATION_MS,
   STAMINA_REGEN_PER_SEC,
-  STRIKE_COOLDOWN_MS,
   STRIKE_RANGE_M,
-  STRIKE_STAMINA_COST,
-  strikeDamageFor,
   type IncidentEvidence,
 } from '../../packages/core/src/protocol/conflict';
 import { BLUEPRINT_SPECS, blueprintCells } from '../../packages/core/src/protocol/blueprints';
@@ -255,6 +251,8 @@ import {
   TRANSFORM_HZ, RITUAL_RADIUS } from '../types/world';
 import { LANDMARKS, portalArrival } from '../world/layout';
 import { createArchaeology } from './archaeology';
+import type { StrikeError } from '../../packages/core/src/protocol/strike';
+import { createCombat } from './combat';
 import { createBackpack } from './backpack';
 import { createBuilder, TOWN_CHUNK } from './builder';
 import { createMason } from './mason';
@@ -1681,7 +1679,6 @@ export const createTownClient = (initialIdentity: Identity, relays: RelayConfig,
   const poiseTracker = createPoiseTracker();
   let lastStaminaAt = Date.now();
   let lastHitAt = 0;
-  let lastStrikeAt = 0;
   let lastDistressAt = 0;
   /** P1-16：当前对话对象；走出 8m 时给“你走远了，对话结束”的明确提示。 */
   let dialoguePartner: { actorId: string; near: boolean } | null = null;
@@ -1943,46 +1940,96 @@ export const createTownClient = (initialIdentity: Identity, relays: RelayConfig,
     return null;
   };
 
-  /** P1-6：按目标 id 攻击角色（未指定时打最近目标）。 */
-  const strikeActorTarget = (actorId?: string): string | null => {
-    const at = Date.now();
-    if (at < useTownStore.getState().staggeredUntil) return t('失衡中，无法行动');
-    if (at - lastStrikeAt < STRIKE_COOLDOWN_MS) return t('挥击冷却中');
-    regenVitals(at);
-    if (useTownStore.getState().stamina < STRIKE_STAMINA_COST) return t('体力不足');
-    const candidates = [...actors.values()].filter((a) => a !== self && a.kind !== 'sprite');
-    const target = actorId
-      ? candidates.find((a) => a.id === actorId)
-      : candidates
-        .map((a) => ({ a, d: Math.hypot(self.pos.x - a.pos.x, self.pos.z - a.pos.z) }))
-        .filter((x) => x.d <= STRIKE_RANGE_M)
-        .sort((a, b) => a.d - b.d)[0]?.a;
-    if (!target) return t('2.6 米内没有目标');
-    if (actorId) {
-      const distance = Math.hypot(self.pos.x - target.pos.x, self.pos.z - target.pos.z);
-      if (distance > STRIKE_RANGE_M) {
-        return describeCommandError({ code: 'OUT_OF_RANGE', distanceM: distance, requiredRadiusM: STRIKE_RANGE_M }, t('攻击'));
+  /** 谁打中谁都由这里结算：真人、托管分身与本机居民共用一套规则 */
+  const combat = createCombat({
+    self,
+    readSelf: (now) => {
+      regenVitals(now);
+      const s = useTownStore.getState();
+      return { stamina: s.stamina, body: { vitals: vitalsFromStore(s), poise: s.poise, staggeredUntil: s.staggeredUntil, lastHitAt } };
+    },
+    writeSelf: (next, isKnockedOut, now) => {
+      const before = useTownStore.getState();
+      const { vitals } = next;
+      const isDown = vitals.state === 'downed';
+      lastHitAt = next.lastHitAt;
+      patchTown({
+        hp: vitals.hp,
+        hunger: vitals.hunger,
+        vitalState: vitals.state,
+        lastVitalSyncAt: vitals.lastVitalSyncAt,
+        downedAt: isDown ? (before.downedAt ?? vitals.downedAt ?? now) : null,
+        ...(vitals.downedReason && { downedReason: vitals.downedReason }),
+        poise: next.poise,
+        staggeredUntil: next.staggeredUntil,
+      });
+      Object.assign(self, { hp: vitals.hp, hunger: vitals.hunger, vitalState: vitals.state });
+      playEffect('hurt');
+      if (isDown) {
+        body.halt();
+        self.pose = 'down';
+        if (before.vitalState !== 'downed') showToast(t('你倒下了，等待别人来救'));
       }
+      if (isKnockedOut) {
+        const ko = pickKoDrops(before.inventory);
+        patchTown({ inventory: ko.inventory });
+        scatterKoDrops(self, ko.dropped);
+        showToast(t('失衡倒地 20 秒！'));
+      }
+      syncSelfHeld();
+    },
+    spendSelfStamina: (cost) => patchTown((s) => ({ stamina: Math.max(0, s.stamina - cost) })),
+    isNative: (id) => stage.has(id),
+    publish: (attacker, target, damage, now) => {
+      const chunk = chunkAt(attacker.pos);
+      const env = publish({ type: 'strike', actorId: attacker.id, targetActorId: target.id, damage, pos: { ...attacker.pos }, chunk });
+      emitSound('strike', target.id, attacker.pos, HEAR_COMBAT_RADIUS_M);
+      logIncident(buildIncidentEvidence({
+        id: `strike:${env.seq}:${attacker.ownerPeerId.slice(0, 8)}`,
+        kind: 'strike',
+        perpetratorPeerId: attacker.ownerPeerId,
+        targetId: target.id,
+        chunk,
+        pos: { ...attacker.pos },
+        eventSeq: env.seq,
+        eventSignature: env.signature,
+        detail: `strike dmg=${damage}`,
+        ts: now,
+      }));
+    },
+    onKnockout: (actor) => {
+      const ko = pickKoDrops(inventoryOfActor(actor));
+      setInventoryOfActor(actor, ko.inventory);
+      scatterKoDrops(actor, ko.dropped);
+    },
+    onAttacked: (victim, attackerId, damage, isFirstBlow) => {
+      const name = actorDisplayName(actors.get(attackerId)?.name ?? t('有人'));
+      if (victim === self && isFirstBlow) showToast(t('{0} 打了你', name));
+      agents.onAttacked(victim.id, `${name} -${damage}HP`);
+    },
+  });
+  const scatterKoDrops = (actor: ActorRuntime, dropped: readonly ItemSlot[]) => dropped.forEach((slot, idx) => {
+    const angle = (idx / Math.max(1, dropped.length)) * Math.PI * 2;
+    const spot = { x: actor.pos.x + Math.cos(angle) * 0.9, y: 0, z: actor.pos.z + Math.sin(angle) * 0.9 };
+    // 地面拒收的物品留在背包里，回到刚腾出的格子。
+    if (typeof dropToGround(slot, spot, 'ko_drop', chunkAt(spot)) === 'string') {
+      setInventoryOfActor(actor, addSlotToInventory(inventoryOfActor(actor), slot).inventory);
     }
-    const damage = strikeDamageFor(self.heldItemId);
-    lastStrikeAt = at;
-    self.lastSwingAt = at;
-    patchTown((s) => ({ stamina: Math.max(0, s.stamina - STRIKE_STAMINA_COST) }));
-    const env = transport.broadcast({ type: 'strike', actorId: self.id, targetActorId: target.id, damage, pos: { ...self.pos }, chunk: aoi.current() });
-    emitSound('strike', target.id, self.pos, HEAR_COMBAT_RADIUS_M);
-    logIncident(buildIncidentEvidence({
-      id: `strike:${env.seq}:${peerId.slice(0, 8)}`,
-      kind: 'strike',
-      perpetratorPeerId: peerId,
-      targetId: target.id,
-      chunk: aoi.current(),
-      pos: { ...self.pos },
-      eventSeq: env.seq,
-      eventSignature: env.signature,
-      detail: `strike dmg=${damage}`,
-      ts: at,
-    }));
-    return null;
+  });
+  const STRIKE_ERROR_TEXT: Record<StrikeError, string> = {
+    downed: t('倒下时没法动手'), staggered: t('失衡中，无法行动'), strike_cooldown: t('挥击冷却中'), low_stamina: t('体力不足'),
+    target_not_found: t('2.6 米内没有目标'), self_target: t('2.6 米内没有目标'), target_downed: t('对方已经倒下了'), too_far: t('再走近一点'),
+  };
+  /** 主人出手攻击一个角色；返回给人看的失败原因 */
+  const strikeActorTarget = (actorId: string): string | null => {
+    const res = combat.strikeAs(self, actorId);
+    if (res.ok) {
+      playEffect('hit');
+      return null;
+    }
+    return res.error === 'too_far'
+      ? describeCommandError({ code: 'OUT_OF_RANGE', distanceM: res.distanceM, requiredRadiusM: STRIKE_RANGE_M }, t('攻击'))
+      : STRIKE_ERROR_TEXT[res.error];
   };
 
   /** P1-6：按目标 id 敲击容器；未指定时保留“先物件后容器”的最近逻辑。 */
@@ -2804,6 +2851,8 @@ export const createTownClient = (initialIdentity: Identity, relays: RelayConfig,
       case 'thought_trace':
         return patchTown((s) => {
           if (s.agentCards[payload.actorId]?.transparency === 'fog') return s;
+          // 重新连上时对方会补发最近几条，已经有的不重复记。
+          if (s.thoughtTraces[payload.actorId]?.some((seen) => seen.ts === payload.ts)) return s;
           const summary = stripThinking(payload.summary).trim().slice(0, 280);
           if (!summary) return s;
           const cleanTrace = { ...payload, summary, activeGoal: stripThinking(payload.activeGoal).trim().slice(0, 140) };
@@ -2922,44 +2971,9 @@ export const createTownClient = (initialIdentity: Identity, relays: RelayConfig,
           detail: `strike dmg=${payload.damage}`,
           ts: at,
         }));
-        poiseTracker.recordHit(payload.targetActorId, payload.damage, at);
-        if (payload.targetActorId === self.id) {
-          regenVitals(at);
-          lastHitAt = at;
-          const nextPoise = Math.max(0, useTownStore.getState().poise - payload.damage);
-          const hurtVitals = hurt(vitalsFromStore(useTownStore.getState()), payload.damage, at);
-          const prevDownedAt = useTownStore.getState().downedAt;
-          patchTown({
-            hp: hurtVitals.hp,
-            hunger: hurtVitals.hunger,
-            vitalState: hurtVitals.state,
-            lastVitalSyncAt: hurtVitals.lastVitalSyncAt,
-            downedAt: hurtVitals.state === 'downed' ? (prevDownedAt ?? hurtVitals.downedAt ?? at) : null,
-            ...(hurtVitals.downedReason && { downedReason: hurtVitals.downedReason }),
-          });
-          self.hp = hurtVitals.hp;
-          self.hunger = hurtVitals.hunger;
-          self.vitalState = hurtVitals.state;
-          if (hurtVitals.state === 'downed') {
-            body.halt();
-            self.pose = 'down';
-            showToast(t('你倒下了，等待别人来救'));
-          }
-          if (nextPoise <= 0 && at >= useTownStore.getState().staggeredUntil) {
-            const ko = pickKoDrops(useTownStore.getState().inventory);
-            patchTown({ poise: 0, staggeredUntil: at + STAGGER_DURATION_MS, inventory: ko.inventory });
-            ko.dropped.forEach((slot, idx) => {
-              const angle = (idx / Math.max(1, ko.dropped.length)) * Math.PI * 2;
-              const res = dropToGround(slot, { x: self.pos.x + Math.cos(angle) * 0.9, y: 0, z: self.pos.z + Math.sin(angle) * 0.9 }, 'ko_drop');
-              // 地面拒收的物品留在背包里，回到刚腾出的格子。
-              if (typeof res === 'string') patchTown((s) => ({ inventory: addSlotToInventory(s.inventory, slot).inventory }));
-            });
-            showToast(t('失衡倒地 20 秒！'));
-          } else {
-            patchTown({ poise: nextPoise });
-          }
-          syncSelfHeld();
-        }
+        // 原住民的伤由每个见证者自己演算，没有“该失衡却不失衡”的主人可追究
+        if (!stage.has(payload.targetActorId)) poiseTracker.recordHit(payload.targetActorId, payload.damage, at);
+        combat.receive(payload, at);
         return undefined;
       }
       case 'revive_actor': {
@@ -3208,6 +3222,7 @@ export const createTownClient = (initialIdentity: Identity, relays: RelayConfig,
       devices.onLinkUp(link);
       if (sovereignSigner) transport.announceCitizen(sovereignSigner, link);
       publishCards();
+      shareRecentTraces(link.peerId);
       social.shareVotes((targetPeerId) => {
         if (targetPeerId !== link.peerId) transport.send(link, { type: 'mute_signal', targetPeerId, muted: true });
       });
@@ -3301,6 +3316,22 @@ export const createTownClient = (initialIdentity: Identity, relays: RelayConfig,
 
   const buildLocalCard = (actor: ActorRuntime): AgentCard =>
     buildAgentCard(actor, { isSelf: actor === self, selfBio: identity.persona, engine: engineConfig });
+  /** 心智轨迹只广播不入世界，后来的人看不到之前的；连上时把自家角色最近几条补给他。 */
+  const shareRecentTraces = (toPeerId: PeerId) => {
+    const { thoughtTraces, isTuring } = useTownStore.getState();
+    if (isTuring) return;
+    const mine = [...actors.values()].filter((a) => a.isLocal && a.kind !== 'sprite' && thoughtTraces[a.id]?.length);
+    const each = Math.max(1, Math.floor(TRACE_REPLAY_COUNT / Math.max(1, mine.length)));
+    for (const actor of mine) {
+      for (const trace of thoughtTraces[actor.id]!.slice(-each)) {
+        transport.broadcast(
+          { ...trace, summary: clipAtSentence(trace.summary, TRACE_SUMMARY_WIRE_CHARS) },
+          (link) => link.peerId === toPeerId,
+          signerFor(actor.ownerPeerId),
+        );
+      }
+    }
+  };
   const publishCards = () => {
     for (const actor of actors.values()) {
       if (!actor.isLocal || actor.kind === 'sprite') continue;
@@ -3691,6 +3722,8 @@ export const createTownClient = (initialIdentity: Identity, relays: RelayConfig,
       return mason.placeVoxelAt(aoi.current(), x, y, z, material);
     },
     inventoryOf: inventoryOfActor,
+    isHostile: combat.isHostile,
+    isHelpless: combat.isHelpless,
     physicsAs: (actor, action) => {
       if (action.type === 'assist_haul') {
         return assistHaul(action.artifactId, actor);
@@ -3981,6 +4014,11 @@ export const createTownClient = (initialIdentity: Identity, relays: RelayConfig,
           if (!made.ok) return made.error;
           setInventoryOfActor(actor, made.inventory);
           broadcast({ type: 'craft_recipe', actorId: actor.id, artifactId: action.artifactId, recipeId: action.recipeId, count: action.count, chunk: aoi.current() });
+        } else if (action.type === 'strike_actor') {
+          const res = combat.strikeAs(actor, action.targetId);
+          if (!res.ok) return res.error;
+        } else if (action.type === 'hunt_animal') {
+          return huntAs(actor, action.animalId);
         } else return 'unsupported_action';
         return null;
       }
@@ -3996,6 +4034,7 @@ export const createTownClient = (initialIdentity: Identity, relays: RelayConfig,
       else if (action.type === 'feed_animal') return api.feedAnimal(action.animalId, action.itemId);
       else if (action.type === 'collect_animal') return api.collectAnimal(action.animalId);
       else if (action.type === 'hunt_animal') return api.huntAnimal(action.animalId);
+      else if (action.type === 'strike_actor') return api.strikeActor(action.targetId);
     },
     onThoughtTrace: (actor, trace) => {
       const summary = clipAtSentence(stripThinking(trace.summary).trim(), TRACE_SUMMARY_LOCAL_CHARS);
@@ -4218,6 +4257,7 @@ export const createTownClient = (initialIdentity: Identity, relays: RelayConfig,
     setInterval(() => {
       sweepHauls();
       regenVitals();
+      combat.tick();
       for (const violatorActorId of poiseTracker.checkDesyncs(Date.now())) {
         const actor = actors.get(violatorActorId);
         if (actor && !actor.isLocal) {
@@ -4403,38 +4443,53 @@ export const createTownClient = (initialIdentity: Identity, relays: RelayConfig,
     }, () => sharedMutationLose(t('操作失败：被别人抢先一步')));
     return null;
   };
-  const huntOne = (animalId: string): string | null => {
-    const s = useTownStore.getState();
-    if (s.vitalState === 'downed') return t('倒下时没法动手');
+  const huntAs = (actor: ActorRuntime, animalId: string): string | null => {
+    const isSelf = actor === self;
+    if (combat.isHelpless(actor)) return isSelf ? t('倒下时没法动手') : 'downed';
     const animal = liveAnimals().find((a) => a.id === animalId);
-    const durable = s.animals.find((a) => a.id === animalId);
-    if (!animal || !durable) return t('身边没有猎物');
-    if (Math.hypot(self.pos.x - animal.x, self.pos.z - animal.z) > HUNT_RANGE_M) return t('再走近一点');
+    const durable = useTownStore.getState().animals.find((a) => a.id === animalId);
+    if (!animal || !durable) return isSelf ? t('身边没有猎物') : 'animal_not_found';
+    if (Math.hypot(actor.pos.x - animal.x, actor.pos.z - animal.z) > HUNT_RANGE_M) return isSelf ? t('再走近一点') : 'too_far';
     const now = nextSharedTime(durable.createdAt);
-    const hit = applyHuntAnimal(durable, now, peerId);
-    if (!hit.ok) return t('已经倒下了');
+    const hit = applyHuntAnimal(durable, now, actor.ownerPeerId);
+    if (!hit.ok) return isSelf ? t('已经倒下了') : hit.error;
     const opId = newSharedOpId();
     const struck = withSharedOp(hit.animal, opId);
-    if (!world.putAnimal(durable.chunkKey, struck)) return t('写入失败，操作未生效');
+    if (!world.putAnimal(durable.chunkKey, struck, signerFor(actor.ownerPeerId))) return isSelf ? t('写入失败，操作未生效') : 'write_rejected';
+    Object.assign(actor, { lastSwingAt: Date.now(), rotY: Math.atan2(animal.x - actor.pos.x, animal.z - actor.pos.z) });
+    if (isSelf) playEffect('hit');
     syncWorldView();
-    const stamp = sharedMutationStamp('animals', durable.chunkKey, durable.id, sharedRecordRevision('animals', struck), opId);
+    const stamp: SharedMutationStamp = {
+      collection: 'animals', chunk: durable.chunkKey, id: durable.id, actorPeerId: actor.ownerPeerId,
+      revision: sharedRecordRevision('animals', struck), opId,
+    };
     sharedMutationGuard.schedule(stamp, () => {
-      if (hit.died && hit.drop) receiveSlot({ kind: 'item', itemId: hit.drop.itemId, qty: hit.drop.qty }, { x: animal.x, y: 0, z: animal.z }, 'harvest', animal.chunkKey);
+      if (hit.died && hit.drop) receiveSlot({ kind: 'item', itemId: hit.drop.itemId, qty: hit.drop.qty }, { x: animal.x, y: 0, z: animal.z }, 'harvest', animal.chunkKey, actor);
       if (hit.retaliation > 0) {
-        const hurtVitals = hurt(vitalsFromStore(useTownStore.getState()), hit.retaliation, now);
-        patchTown({
-          hp: hurtVitals.hp, hunger: hurtVitals.hunger, vitalState: hurtVitals.state, lastVitalSyncAt: hurtVitals.lastVitalSyncAt,
-          downedAt: hurtVitals.state === 'downed' ? (useTownStore.getState().downedAt ?? hurtVitals.downedAt ?? now) : null,
-          ...(hurtVitals.downedReason && { downedReason: hurtVitals.downedReason }),
-        });
-        self.hp = hurtVitals.hp;
-        showToast(t('野猪顶了你一下'));
+        combat.wound(actor, hit.retaliation);
+        if (isSelf) showToast(t('野猪顶了你一下'));
       }
-      syncSelfHeld();
-      broadcast({ type: 'hunt_animal', actorId: self.id, animalId, chunk: durable.chunkKey });
+      broadcast({ type: 'hunt_animal', actorId: actor.id, animalId, chunk: durable.chunkKey });
       syncWorldView();
-    }, () => sharedMutationLose(t('操作失败：被别人抢先一步')));
+    }, () => {
+      syncWorldView();
+      if (isSelf) sharedMutationLose(t('操作失败：被别人抢先一步'));
+    });
     return null;
+  };
+  const huntOne = (animalId: string): string | null => huntAs(self, animalId);
+  /** 攻击够得着的最近活物，不分角色和动物（K 键与触屏攻击键） */
+  const attackNearest = (): string | null => {
+    self.lastSwingAt = Date.now();
+    const distanceTo = (p: { x: number; z: number }) => Math.hypot(self.pos.x - p.x, self.pos.z - p.z);
+    const people = [...actors.values()]
+      .filter((a) => a !== self && a.kind !== 'sprite' && a.vitalState !== 'downed' && !social.isHidden(a.ownerPeerId))
+      .map((a) => ({ d: distanceTo(a.pos), attack: () => strikeActorTarget(a.id) }));
+    const beasts = liveAnimals().filter((a) => a.alive).map((a) => ({ d: distanceTo(a), attack: () => huntOne(a.id) }));
+    const nearest = [...people, ...beasts].filter((x) => x.d <= STRIKE_RANGE_M).sort((a, b) => a.d - b.d)[0];
+    if (nearest) return nearest.attack();
+    playEffect('swing');
+    return t('2.6 米内没有目标');
   };
   const ecologyInteract = (): string | null => {
     const s = useTownStore.getState();
@@ -4948,7 +5003,8 @@ export const createTownClient = (initialIdentity: Identity, relays: RelayConfig,
       return null;
     },
     containerWithdraw: withdrawFromContainer,
-    strikeNearest: (): string | null => strikeActorTarget(),
+    /** 攻击最近的活物（角色或动物） */
+    attackNearest,
     strikeActor: (actorId: string): string | null => strikeActorTarget(actorId),
     damageNearest: (): string | null => damageContainerTarget(),
     damageContainer: (containerId: string): string | null => damageContainerTarget(containerId),

@@ -102,6 +102,8 @@ At `rot = 0`, every object's front faces **`+Z`**, matching `(Math.sin(rot), Mat
   3. Mode 4 resident sensory snapshots (`packages/core/src/native/prompt.ts`) when applicable
   4. Daemon MCP (`town://artifacts`, `town://spatial-context`, and `TAP_TOOLS` in `packages/core/src/protocol/tap.ts` + `packages/daemon/src/daemon.ts`)
 
+- **One command pipeline**: every object action from a player, a resident or the daemon MUST go through `validateWorldCommand` / `executeWorldCommand` in [`commands.ts`](../../packages/core/src/protocol/commands.ts). Do not repeat its reach, access, constraint, cooldown or availability checks in an adapter.
+
 ## 7. Trait-Driven Affordances & Deterministic Production State
 
 - Every `SemanticArtifact` may persist optional `traits` (`heat_source`, `cooking_surface`, `container`, `signboard`), `interactionRadius` (2–6 m, default 2.8 m) and `production` (`output/fuel/burningUntil/contents/message/...`). `artifactStates` records preserve them through [`artifactSync.ts`](../../packages/core/src/protocol/artifactSync.ts).

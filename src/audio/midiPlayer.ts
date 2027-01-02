@@ -12,7 +12,8 @@ import { currentSoundContext, masterOutput, unlockSoundContext } from '../state/
 export const MAX_VOICES = 20;
 export const LOOKAHEAD_WINDOW_SEC = 0.25;
 export const SCHEDULER_INTERVAL_MS = 100;
-const MASTER_BASE_GAIN = 0.36;
+/** 与街角钢琴（单音峰值约 0.28）同一响度档；和弦峰值由前级压缩器收住。 */
+const MASTER_BASE_GAIN = 0.95;
 
 export interface MidiPlayerState {
   playing: boolean;

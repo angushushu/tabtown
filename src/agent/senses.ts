@@ -133,6 +133,7 @@ export interface SensesDeps {
   isHushed: () => boolean;
   /** Optional per-actor inventory provider so non-self residents see their own slots cleanly. */
   inventoryOf?: (actor: ActorRuntime) => ActorInventory;
+  isHostile?: (victimId: string, otherId: string) => boolean;
 }
 
 /** 所有智能体共用的环境快照：每轮感知只算一次 */
@@ -148,7 +149,7 @@ export interface Surroundings {
 }
 
 /** 把世界状态整理成可结构化克隆的感知数据 */
-export const createSenses = ({ peerId, zone, chunk, isHidden, isHushed, inventoryOf, nodeReadyAt }: SensesDeps) => {
+export const createSenses = ({ peerId, zone, chunk, isHidden, isHushed, inventoryOf, isHostile, nodeReadyAt }: SensesDeps) => {
   const brief = (n: BulletinNote): NoteBrief => ({
     id: n.id, title: n.title, body: n.body, author: n.authorName, isMine: n.authorPeerId === peerId,
   });
@@ -361,7 +362,7 @@ export const createSenses = ({ peerId, zone, chunk, isHidden, isHushed, inventor
       isHushed: isHushed(),
       nearby: [...actors.values()]
         .filter((a) => a.id !== actor.id && a.kind !== 'sprite' && !isHidden(a.ownerPeerId))
-        .map((a) => ({ id: a.id, peerId: a.ownerPeerId, name: a.name, kind: a.kind, pos: { ...a.pos }, anim: a.anim, dist: Math.hypot(a.pos.x - actor.pos.x, a.pos.z - actor.pos.z), vitalState: a.vitalState, pose: a.pose }))
+        .map((a) => ({ id: a.id, peerId: a.ownerPeerId, name: a.name, kind: a.kind, pos: { ...a.pos }, anim: a.anim, dist: Math.hypot(a.pos.x - actor.pos.x, a.pos.z - actor.pos.z), vitalState: a.vitalState, pose: a.pose, ...(isHostile?.(actor.id, a.id) && { hostile: true }) }))
         .filter((a) => a.dist < (a.pose === 'crouch' ? CROUCH_STEALTH_RANGE_M : PROXIMITY_RADIUS))
         .sort((a, b) => a.dist - b.dist)
         .slice(0, MAX_BRIEFS),

@@ -107,6 +107,7 @@ const useHotkeys = () => {
       else if (isActionKey('drop', e) && !isLeadingHaul) {
         if (!executeDropHeld(town, { wholeStack: e.shiftKey })) return;
       }
+      else if (isActionKey('attack', e) && cameraMode !== 'overview' && !isLeadingHaul) { const err = town.attackNearest(); if (err) showToast(err); }
       else if (isActionKey('haul', e)) executeDirectHaul(town);
       else if (isActionKey('dismantle', e)) executeDirectDismantle(town);
       else if (isActionKey('build', e)) toggleBuild();

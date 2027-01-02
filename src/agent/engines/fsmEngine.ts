@@ -7,7 +7,10 @@ import {
   type AffordanceLabels,
   type AffordanceArtifact,
   type CoreAffordanceOption,
+  COUNTER_ATTACK_RANGE_M,
+  HUNT_HUNGER,
 } from '../../../packages/core/src/agent/affordances';
+import { reachFor } from '../../../packages/core/src/agent/errand';
 import { resolveInteractionRadius } from '../../../packages/core/src/protocol/traits';
 import { ConversationManager, FACE_TO_FACE_M, MAX_DYADIC_TURNS, PAIR_COOLDOWN_MS } from '../../../packages/core/src/agent/conversation';
 import { getSmallvilleTemplate } from '../../../packages/core/src/protocol/smallvilleCatalog';
@@ -263,9 +266,18 @@ const wander = (me: Perception, mind: Mind, now: number, rng: Rng): Decision => 
   };
 };
 
+const approachThen = (me: Perception, at: { x: number; z: number }, action: AgentAction): AgentAction[] => [
+  ...(Math.hypot(at.x - me.pos.x, at.z - me.pos.z) > reachFor(action.type) ? [{ type: 'goto' as const, x: at.x, z: at.z }] : []),
+  action,
+];
+
 const survival = (me: Perception, mind: Mind): Decision | null => {
   if (me.vitalState === 'downed' || (me.hp ?? 100) <= 0) {
     return { mind, actions: [{ type: 'distress_call' }], speech: null };
+  }
+  const attacker = me.nearby.find((n) => n.hostile && n.vitalState !== 'downed' && n.dist <= COUNTER_ATTACK_RANGE_M);
+  if (attacker) {
+    return { mind: { ...mind, restUntil: 0 }, actions: approachThen(me, attacker.pos, { type: 'strike_actor', targetId: attacker.id }), speech: null };
   }
   const fallen = me.nearby.find((n) => n.vitalState === 'downed');
   const aid = (me.pack ?? []).find((id) => id === 'bandage' || id === 'cooked_meat' || id === 'bread' || id === 'herb_tea' || id === 'cooked_egg');
@@ -325,7 +337,7 @@ const ecology = (me: Perception, mind: Mind): Decision | null => {
   if (yieldBeast) {
     return { mind, actions: [...(yieldBeast.dist > 2.4 ? [{ type: 'goto' as const, x: yieldBeast.x, z: yieldBeast.z }] : []), { type: 'collect_animal', animalId: yieldBeast.id }], speech: null };
   }
-  if ((me.hunger ?? 100) < 55) {
+  if ((me.hunger ?? 100) < HUNT_HUNGER) {
     const prey = me.fauna?.find((a) => a.adult);
     if (prey) return { mind, actions: [...(prey.dist > 2.2 ? [{ type: 'goto' as const, x: prey.x, z: prey.z }] : []), { type: 'hunt_animal', animalId: prey.id }], speech: null };
   }
@@ -771,6 +783,15 @@ export const applyAffordance = (
           { type: 'collect_animal', animalId: option.targetId },
         ],
       };
+    case 'strike_actor':
+    case 'hunt_animal': {
+      if (!option.targetId || option.x === undefined || option.z === undefined) return { mind, actions: [] };
+      const at = { x: option.x, z: option.z };
+      const action: AgentAction = option.kind === 'strike_actor'
+        ? { type: 'strike_actor', targetId: option.targetId }
+        : { type: 'hunt_animal', animalId: option.targetId };
+      return { mind: { ...mind, restUntil: now + 2_000 }, actions: approachThen(me, at, action) };
+    }
     case 'station_insert':
       if (!option.artifact || !option.itemId) return { mind, actions: [] };
       return {

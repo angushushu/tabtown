@@ -3,7 +3,7 @@ import { actorDisplayName } from '../app/actorCopy';
 import type { Guess } from '../app/turing';
 import { holderOf } from '../net/claims';
 import { actors, type ActorRuntime } from '../state/actors';
-import { useTownStore, patchTown } from '../state/useTownStore';
+import { useTownStore, patchTown, showToast } from '../state/useTownStore';
 import { mbtiForSeed } from '../world/mbtiAvatars';
 import { ArtifactStage } from './ArtifactStage';
 import { NativeCard } from './NativeCard';
@@ -186,6 +186,14 @@ const ActorCardBody = () => {
             </div>
           )}
         </>
+      )}
+
+      {id !== town.self.id && actor.kind !== 'sprite' && (
+        <div className="row">
+          <button type="button" data-testid="attack-actor" onClick={() => { const err = town.strikeActor(id); if (err) showToast(err); }}>
+            {t('攻击')}
+          </button>
+        </div>
       )}
 
       {isGuessing && (

@@ -28,6 +28,7 @@ Natural terrain (`relief.ts`), wilderness harvest nodes, timestamped crops (`Far
 ## 4. Survival, Workstations & Ecology
 
 - **Vitals (`vitals.ts`)**: `hp`, `hunger`, `state` (`healthy`/`weakened`/`downed`), `stamina`, `poise`. Sprint requires `hp >= 30` and `hunger >= 30`. Downed actors stay down (no auto-respawn) and broadcast `[H]` SOS `distress_call` (`45m`). Reloads freeze offline decay (`playerPersistence.ts`).
+- **Attacking (`strike.ts`, `src/app/combat.ts`)**: Players, browser residents and daemon citizens can attack characters (`strike`) and animals (`hunt_animal`) under the same reach, cooldown, stamina and damage rules. Breaking a target's poise staggers it and makes it drop items. At `0` hp a character is downed until someone revives it. See [specs/agent-parity.md](specs/agent-parity.md#51-attacking-living-beings).
 - **Workstations (`stations.ts`)**: `cooking_stove` (smelter) and `craft_workbench` settle strictly from `settledAt` timestamps.
 - **Farming & fauna (`farming.ts`, `ecology.ts`)**: Timestamped `wheat`/`herb`/`berry` plots; chunk fauna (`chicken`, `sheep`, `rabbit`, `boar`) respects `MAX_ANIMALS_PER_CHUNK` and follows elected-shepherd waypoints.
 
@@ -35,4 +36,4 @@ Natural terrain (`relief.ts`), wilderness harvest nodes, timestamped crops (`Far
 
 - **Cold/hot separation**: Yjs `relics` stores only `< 450 B` `MediaRelicMeta`; raw `<= 64 KB` blobs stay in IndexedDB (`tabtown-media-blobs`, `20 MB` unpinned LRU, accessible via `Local Vault` in `ArchiveMintModal.tsx`) or daemon `--archive-dir`, streaming on demand in `16 KB` SHA-256-verified WebRTC slices.
 - **Audio stack**: Hardened Format 0/1 Running-Status parser (`midiParser.ts`), rolling lookahead MIDI synth (`midiPlayer.ts`), pure-timestamp spatial Gramophone (`gramophoneAudio.ts`, `4m–22m`), procedural foley SFX (`foley.ts`), and auto-ducking ambient soundscape (`ambient.ts`, `AmbientAudioDriver.tsx`).
-- **Direct interaction**: Minecraft-style Gramophone `[E]` / RMB insert/swap/eject, bench sit, lamp toggle, fountain wish, piano chord, held-material repair, direct haul (`G`), inspect (`I`), dismantle (`Delete`), and 4-preset camera (`2.5d` / `3d` / `1p` / `overview`) with global wheel hotbar (`wheelHotbar.ts`). See [specs/interaction-and-camera.md](specs/interaction-and-camera.md).
+- **Direct interaction**: Gramophone insert/swap/eject (`F` in `2.5d`, right-click in `3d`/`1p`), bench sit, lamp toggle, fountain wish, piano chord, held-material repair, direct haul (`G`), attack (`K`, or left-click on the crosshair target), dismantle (`Delete`), and 4-preset camera (`2.5d` / `3d` / `1p` / `overview`) with global wheel hotbar (`wheelHotbar.ts`). See [specs/interaction-and-camera.md](specs/interaction-and-camera.md).

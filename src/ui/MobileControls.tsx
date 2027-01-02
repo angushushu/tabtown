@@ -159,6 +159,17 @@ export const MobileControls = () => {
 
       {/* Right Thumb Zone: Ergonomic >= 44x44px Action Cluster */}
       <div className="mobile-action-cluster">
+        {cameraMode === '2.5d' && !leadingHaul && vitalState !== 'downed' && (
+          <button
+            type="button"
+            className="mobile-action-btn"
+            aria-label={t('攻击最近的目标')}
+            onClick={() => { const err = town.attackNearest(); if (err) showToast(err); }}
+          >
+            <span className="m-ico">⚔️</span>
+            <span className="m-lbl">{t('打')}</span>
+          </button>
+        )}
         {isMcMode && vitalState !== 'downed' && (
           <>
             <button type="button" className="mobile-action-btn" aria-label={t('搬运')} onClick={() => executeDirectHaul(town)}>

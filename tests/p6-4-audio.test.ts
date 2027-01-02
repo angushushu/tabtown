@@ -656,6 +656,29 @@ describe('P6.4 visibility and ambience-only controls', () => {
   });
 });
 
+describe('two gramophones in earshot', () => {
+  it('plays the readable one when the nearer record has no seeders', async () => {
+    setupAudio();
+    const controller = createSpatialGramophoneController();
+    defer(() => controller.dispose());
+    controller.unlock();
+    const [good] = makeGramophoneSnapshot();
+    const lost: GramophoneSnapshot = {
+      ...good!, artifactId: 'lost', x: 1,
+      state: { ...good!.state, disc: { ...good!.state.disc!, id: 'lost', cid: 'f'.repeat(64) } },
+    };
+    const snaps = [lost, { ...good!, x: 3 }];
+    const fetchBytes = async (cid: string) => (cid === lost.state.disc!.cid ? null : buildStarterLullabyMidi());
+
+    controller.sync({ x: 0, z: 0 }, snaps, fetchBytes, Date.now());
+    await flush();
+    expect(controller.getStatus().lastError?.kind).toBe('no_seeders');
+    controller.sync({ x: 0, z: 0 }, snaps, fetchBytes, Date.now());
+    await flush();
+    expect(controller.getStatus()).toMatchObject({ activeId: good!.artifactId, playing: true });
+  });
+});
+
 describe('P6.4 headless safety', () => {
   it('keeps the gesture policy: soundContext waits for user activation before creating a context', () => {
     currentSoundContext()?.close();

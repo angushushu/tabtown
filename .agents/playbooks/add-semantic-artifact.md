@@ -22,7 +22,7 @@ Read [docs/specs/semantic-artifact.md](../../docs/specs/semantic-artifact.md) an
 
 ## 3. Direct Interaction, Proximity, Seats & Haul Alignment
 
-- [ ] **Direct tactile handler** — Wire direct `[E]` / RMB behavior in [`src/app/interact.ts`](../../src/app/interact.ts), [`src/world/directActions.ts`](../../src/world/directActions.ts), and [`src/world/controls/mouseControls.ts`](../../src/world/controls/mouseControls.ts) before adding any modal.
+- [ ] **Direct tactile handler** — Wire direct `F` (`2.5d`) / RMB (`3d`, `1p`) behavior in [`src/app/interact.ts`](../../src/app/interact.ts), [`src/world/directActions.ts`](../../src/world/directActions.ts), and [`src/world/controls/mouseControls.ts`](../../src/world/controls/mouseControls.ts) before adding any modal.
 - [ ] **Proximity prompt** — Register in [`src/app/proximity.ts`](../../src/app/proximity.ts) and [`src/ui/PlayOverlay.tsx`](../../src/ui/PlayOverlay.tsx).
 - [ ] **Seating (if sittable)** — Update `seatSpotsForArtifact()` in [`src/app/seats.ts`](../../src/app/seats.ts) using canonical `+Z` front stand-up (`standUpPositionForSeat`).
 - [ ] **Client wiring** — Wire mutation/action methods in [`src/app/townClient.ts`](../../src/app/townClient.ts) and placement UI (if buildable) in [`src/app/builder.ts`](../../src/app/builder.ts) / `src/ui/BuildToolbar.tsx`.

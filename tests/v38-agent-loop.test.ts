@@ -459,12 +459,12 @@ describe('TabTown v3.8 unified agent perception, action & memory loop', () => {
 
     // Downed affordance short-circuit
     expect(buildAffordances(perception({ vitalState: 'downed', hp: 0 }), m, 20_000).map((o) => o.kind)).toEqual(['distress_call']);
-    // Playing gramophone + ecology + stove + workbench branches
+    // Paused gramophone + ecology + stove + workbench branches
     expect(buildAffordances(me, m, 20_000).map((o) => o.kind)).toContain('finish_haul');
     expect(buildAffordances(perception({ ...me, activeHauls: [], pack: ['raw_meat', 'wheat_seed', 'wheat', 'herb', 'herb', 'herb', 'book_relic'], artifacts: me.artifacts!.filter((a) => a.artifactId !== 'gram' && a.artifactId !== 'stove') }), m, 20_000).map((o) => o.kind)).toEqual(
       expect.arrayContaining(['harvest_crop', 'water_crop', 'collect_animal_yield', 'feed_animal', 'craft_recipe', 'shelf_insert']),
     );
-    expect(buildAffordances(perception({ ...me, activeHauls: [], crops: [], fauna: [], pack: ['raw_meat'], packSlots: [], artifacts: [art('stove', { catalogId: 'cooking_stove', stationSummary: 'Stove [idle]: input=empty, fuel=empty, output=empty' }), art('shelf', { catalogId: 'bookshelf', relic: { id: 'b1', title: 'Book', kind: 'text', form: 'book', fade01: 0.2 } }), art('gram', { catalogId: 'gramophone', isPlaying: true, stationSummary: 'Gramophone [playing "Disk" 0:02/0:20]' })] }), m, 20_000).map((o) => o.kind)).toEqual(
+    expect(buildAffordances(perception({ ...me, activeHauls: [], crops: [], fauna: [], pack: ['raw_meat'], packSlots: [], artifacts: [art('stove', { catalogId: 'cooking_stove', stationSummary: 'Stove [idle]: input=empty, fuel=empty, output=empty' }), art('shelf', { catalogId: 'bookshelf', relic: { id: 'b1', title: 'Book', kind: 'text', form: 'book', fade01: 0.2 } }), art('gram', { catalogId: 'gramophone', isPlaying: false, stationSummary: 'Gramophone [paused "Disk" 0:02/0:20]' })] }), m, 20_000).map((o) => o.kind)).toEqual(
       expect.arrayContaining(['gramophone_toggle', 'gramophone_eject', 'shelf_take', 'station_insert']),
     );
 

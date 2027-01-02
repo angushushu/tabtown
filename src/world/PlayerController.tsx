@@ -75,12 +75,12 @@ const formatCrosshairHint = (target: CrosshairTarget | null, peerId: string): st
     }
     case 'animal': {
       const name = lang === 'en' ? ANIMAL_SPECS[target.animal.species].labelEn : ANIMAL_SPECS[target.animal.species].labelZh;
-      if (heldId && isFavoriteFood(target.animal.species, heldId)) return t('右键 喂食{0} · 左键 打猎', name);
-      if (yieldReady(target.animal, Date.now())) return t('右键 收取 · 左键 打猎');
-      return t('左键 打猎 {0}', name);
+      if (heldId && isFavoriteFood(target.animal.species, heldId)) return t('右键 喂食{0} · 左键 攻击', name);
+      if (yieldReady(target.animal, Date.now())) return t('右键 收取 · 左键 攻击');
+      return t('左键 攻击 {0}', name);
     }
     case 'actor':
-      return target.isDowned ? t('右键 救助 {0}', actorDisplayName(target.actor.name)) : t('右键 查看名片 · 左键 击打');
+      return target.isDowned ? t('右键 救助 {0}', actorDisplayName(target.actor.name)) : t('右键 查看名片 · 左键 攻击');
     case 'container':
       return t('右键 打开容器 · 左键 敲击');
     case 'ground_item':

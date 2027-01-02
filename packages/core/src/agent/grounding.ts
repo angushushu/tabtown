@@ -84,7 +84,9 @@ export const activityForTool = (tool: string, action?: string): string | undefin
     case 'say': case 'ask_agent': return 'chatting';
     case 'move_to': case 'goto': case 'travel_chunk': case 'use_portal': return 'walking';
     case 'water_crop': return 'watering';
-    case 'harvest_crop': case 'plant_crop': case 'feed_animal': case 'collect_animal': case 'hunt_animal': return 'farming';
+    case 'harvest_crop': case 'plant_crop': case 'feed_animal': case 'collect_animal': return 'farming';
+    case 'strike': case 'strike_actor': return 'fighting';
+    case 'hunt_animal': return 'hunting';
     case 'gather_node': case 'gather_resource': return 'gathering';
     case 'station_take': case 'station_insert': case 'bake_bread': case 'add_fuel': case 'warm_up': case 'take_output': return 'cooking';
     case 'store_item': case 'take_item': case 'leave_message': return 'working';

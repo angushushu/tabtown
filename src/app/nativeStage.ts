@@ -66,5 +66,5 @@ export const createNativeStage = (hostActorOf: (executor: PeerId) => string | nu
     }
   };
 
-  return { sync, tick };
+  return { sync, tick, has: (actorId: string): boolean => onStage.has(actorId) };
 };

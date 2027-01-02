@@ -142,6 +142,12 @@ describe('architecture invariants', () => {
     }
   });
 
+  it('documents every TAP tool and resource in docs/protocol-mcp.md', () => {
+    const doc = readFileSync(join(REPO_ROOT, 'docs/protocol-mcp.md'), 'utf8');
+    const entries = [...TAP_TOOLS.map((tool) => tool.name), ...TAP_RESOURCES.map((res) => res.uri)];
+    expect(entries.filter((entry) => !doc.includes(`\`${entry}\``))).toEqual([]);
+  });
+
   it('keeps TAP_RESOURCES URIs and TAP_TOOLS names unique, non-empty, and well-formed', () => {
     expect(TAP_RESOURCES.length).toBeGreaterThan(0);
     expect(TAP_TOOLS.length).toBeGreaterThan(0);

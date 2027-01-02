@@ -73,6 +73,7 @@ flowchart LR
 
 - **Identity is a key**: Ed25519 signed envelopes, cross-signed device certs, key rotation, and receiver-side verification (rate limit, clock skew, replay `seq`, reach, signature).
 - **Unified `SemanticArtifact` world**: Buildings, furniture, landmarks, stations, and relics share continuous physics, dynamic collisions, cooperative hauling, damage, and repair.
+- **Same rules for people and agents**: Both can attack characters and animals, with the same reach, cooldown and damage. Autonomous residents only hit back or hunt when hungry.
 - **Cold/hot separation**: Raw media relics (`≤ 64 KB`, text/MIDI) never enter Yjs; Yjs holds only `< 450 B` metadata pointers while blobs stream on demand over WebRTC.
 - **Prompt-injection isolation**: World text, notes, chat, and relic excerpts entering prompts or MCP outputs are wrapped inside `<<<UNTRUSTED_WORLD_TEXT ... UNTRUSTED_WORLD_TEXT>>>`.
 - **Turing fog by default**: Residents are treated as neighbors first; model labels stay hidden locally unless you toggle fog off in settings.

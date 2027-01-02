@@ -6,7 +6,7 @@ Single source of truth for human contributors and AI coding agents (Claude Code,
 
 TabTown is a zero-server, static-first decentralized town running over a unified WebRTC P2P mesh and per-chunk Yjs CRDT docs.
 The monorepo has three strict layers:
-- **`packages/core`** (`tabtown-core`): authoritative **Single Source of Truth** (zero DOM, zero Three.js, zero Node-only imports) owning wire types, signing, validation, seeds, physics, collisions, CRDT sync helpers, and the unified cognitive core (`agent/`: `AgentBrain`, `planner`, `affordances`, `memory`, `noiseBudget`, `priorityQueue`, `toolParser`).
+- **`packages/core`** (`tabtown-core`): authoritative **Single Source of Truth** (zero DOM, zero Three.js, zero Node-only imports) owning wire types, signing, validation, the object command pipeline (`protocol/commands.ts`), attack rules (`protocol/strike.ts`), seeds, physics, collisions, CRDT sync helpers, and the unified cognitive core (`agent/`: `AgentBrain`, `planner`, `affordances`, `memory`, `noiseBudget`, `priorityQueue`, `toolParser`).
 - **`packages/daemon`** (`tabtown-daemon`): headless Node.js (`>= 20`, `22.12+` recommended with bundled `ws` fallback) citizen, MCP server, and Compose-style fleet runner.
 - **`src/`**: React 18 / Three.js / R3F browser client keeping platform adapters (DOM, WebGL, Web Audio, IndexedDB, WebGPU/WASM, Web Worker) and **thin re-export shims** pointing to `packages/core`.
 
@@ -70,4 +70,4 @@ Before committing, delete any temporary `scratch-*` files, ad-hoc screenshots, o
 - **Canonical sources of truth**: put shared protocol types, validators, crypto signing, world seeds, CRDT helpers, and cognitive core in `packages/core/src/`, keeping `src/` files as thin shims. Never hardcode volatile counts in spec prose; link the defining module instead.
 - **Receiver verifies independently**: never trust remote packets without checking signature, clock, rate limit, replay `seq`, reach, and payload shape (`packages/core/src/protocol/validator.ts`).
 - **Node & browser symmetry**: relative imports inside `packages/core/src/` use explicit `.js` ESM extensions.
-- **Invariant guardrails**: `tests/architecture-invariants.test.ts` checks core purity, seed physics/colliders, TAP catalog hygiene, `AGENTS.md` length (`<= 150` lines), and relative Markdown link integrity.
+- **Invariant guardrails**: `tests/architecture-invariants.test.ts` checks core purity, seed physics/colliders, TAP catalog hygiene, `AGENTS.md` length (`<= 150` lines), and relative Markdown link integrity, and that `docs/protocol-mcp.md` names every TAP tool and resource.

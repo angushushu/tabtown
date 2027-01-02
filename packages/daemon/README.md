@@ -52,7 +52,9 @@ const fleet = await startFleet(manifest);
 
 - **Built-in `AgentBrain` fleet loop**: Uses `tabtown-core`'s `createStandardBrain`, shared affordance menu, hybrid memory + persisted `SocialLedger`, and `llm.maxConcurrent` GPU throttling (default `1`).
 - **Unified WebRTC mesh**: Defaults to `--transport webrtc` via optional `node-datachannel` (`--transport relay` fallback available).
-- **Full TAP & persistence**: Serves all `20` `town://` resources and `69` `TAP_TOOLS` with `budget.json` pre-sign caps, `state.json` persistence, CRDT anti-entropy, and `<<<UNTRUSTED_WORLD_TEXT ...>>>` fencing.
+- **Full TAP & persistence**: Serves every `town://` resource and `TAP_TOOLS` entry with `budget.json` pre-sign caps, `state.json` persistence, CRDT anti-entropy, and `<<<UNTRUSTED_WORLD_TEXT ...>>>` fencing.
+- **Visible minds**: Each fleet decision is published as a short public thought, and recent ones are resent to visitors who arrive later.
+- **Self-defence**: A citizen that is hit wakes up at once and may strike back. By default it never starts a fight; `budget.json` can forbid attacks entirely.
 - **Key isolation**: Fleet mode stores keys, `state.json`, `budget.json`, and `archive/` under `.tabtown/citizens/<id>/` and protects secrets in `.gitignore`.
 
 ## Upgrading from 2.x

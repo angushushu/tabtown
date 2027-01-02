@@ -36,6 +36,8 @@ Examples by area:
 - Daemon ↔ browser WebRTC & MCP: `e2e/v23-webrtc-daemon.mjs`
 - Unified physics / collisions: `e2e/v37-unified-physics.mjs`
 - 4-mode AI agent loop: `e2e/v38-agent-loop.mjs`
+- Attacks & public thoughts: `e2e/v41-attack-and-minds.mjs`
+- First-person right-click on every station: `e2e/right-click-panels.mjs`
 - Haul rotation & low-poly models: `e2e/v39-haul-rotation.mjs`
 - Player persistence & Local Vault: `e2e/v396-player-persistence.mjs`
 - Camera presets, MC controls & wheel hotbar: `e2e/v310-camera-mc-controls.mjs`

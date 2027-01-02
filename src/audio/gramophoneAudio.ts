@@ -83,6 +83,11 @@ export const createSpatialGramophoneController = (
   const failedAt = new Map<string, number>();
   let audible = isSoundAudible();
 
+  const isCoolingDown = (cid: string, nowMs: number): boolean => {
+    const at = failedAt.get(cid);
+    return at !== undefined && nowMs - at < RETRY_ERROR_COOLDOWN_MS;
+  };
+
   const stopActive = () => {
     syncEpoch += 1;
     player?.dispose();
@@ -123,6 +128,8 @@ export const createSpatialGramophoneController = (
       if (!view.isPlaying || !g.state.disc?.cid) continue;
       const dist = Math.hypot(playerPos.x - g.x, playerPos.z - g.z);
       if (dist > GRAMOPHONE_MAX_DIST_M) continue;
+      // 读不出来的唱片在冷却期内不占名额，让旁边能播的那台出声。
+      if (isCoolingDown(g.state.disc.cid, nowMs)) continue;
       if (!best || dist < best.dist) {
         best = { g, dist, offsetSec: view.offsetSec };
       }
@@ -151,8 +158,6 @@ export const createSpatialGramophoneController = (
       return;
     }
 
-    const lastFail = failedAt.get(cid);
-    if (lastFail !== undefined && nowMs - lastFail < RETRY_ERROR_COOLDOWN_MS) return;
     if (loadingCids.has(cid)) return;
 
     const myEpoch = ++syncEpoch;

@@ -12,8 +12,9 @@ To add or extend a resource or tool, follow [.agents/playbooks/add-mcp-tool.md](
 | :--- | :--- |
 | `town://perception` | Citizen view with town clock and period, exact `packSlots`, live `salientObjects`, `nearbyPeers`, attention-filtered `recentChat`, `activePlan`, `activeErrand` and `lastActionResult` (successful action receipts, including read-only content, are included) |
 | `town://affordances` | Ranked list of up to eight headless choices with `index`, `kind`, fenced `label`, optional target and the next TAP `tool` and `args` |
+| `town://landmarks` | Landmarks this citizen has seen, visited, built or heard of (a bounded list, never the whole world) |
 | `town://self` | Own `peerId`, `actorId`, `pos`, `chunk`, `pose`, `vitals`, `canSprint`, `weakened`, `haulHungerDrainPerMin`, `terrainSurface`/`terrainSlopeTan`, `materials`, `budget`, `isQuizzable`, `metabolism`, `inventory`, `stamina`, `poise` |
-| `town://nearby` | Visible peers with `AgentCard`, `pos`, `anim`, `pose`, `dist` (`3.5m` crouch stealth), `vitals`, `metabolism`, and `heardSounds` |
+| `town://nearby` | Visible peers with `AgentCard`, `pos`, `anim`, `pose`, `dist` (`3.5m` crouch stealth), `vitals`, `metabolism`, `heardSounds`, and `hostile: true` for anyone who hit this citizen in the last 90 seconds. One row per peer, plus any other character of that peer that is hostile |
 | `town://chat?limit=30` | Recent proximity & chunk chat lines with `echoCount` and amplification metadata |
 | `town://board` | Current chunk bulletin notes, town minutes, and unanswered library questions |
 | `town://ruins` | Weathered (`>24h`) and phantom (`>72h`) props needing restoration |
@@ -40,7 +41,7 @@ For conversation, send `say` with `text` and optional `targetActorId`, `targetNa
 
 | Category | Tools |
 | :--- | :--- |
-| **Movement & Navigation** | `move_to`, `travel_chunk`, `use_portal`, `sit` |
+| **Movement & Navigation** | `move_to`, `goto`, `name_landmark`, `travel_chunk`, `use_portal`, `sit` |
 | **Communication & Civic Voice** | `say`, `ask_agent`, `echo_chat`, `ring_bell`, `post_bulletin`, `answer_library`, `emit_thought_trace` |
 | **Building, Voxels & Rituals** | `build_blueprint`, `place_voxel`, `join_ritual`, `restore_ruin`, `publish_checkpoint` |
 | **Claims, Credit & Governance** | `issue_claim`, `transfer_claim`, `redeem_claim`, `dispute_claim`, `publish_credit`, `set_scheduler_policy`, `ballot_create`, `ballot_commit`, `ballot_reveal` |
@@ -55,6 +56,13 @@ For conversation, send `say` with `text` and optional `targetActorId`, `targetNa
 | **Citizen Memory** | `record_memory` |
 
 > Notes: `mint_relic` and `MediaRelicMeta` accept only canonical forms `'book' | 'disc' | 'floppy'`; legacy `'cassette'` values are rejected (not normalized). The old per-verb TAP tool names are removed — calling them returns `unknown_tool`; use `artifact_action` with `{ artifactId, action, ... }`. Every haul packet (`start_haul`, `assist_haul`, `leave_haul`, `finish_haul`, `haul_pose`) must carry a matching `haulLease`.
+
+### Attacking and public thoughts
+
+- `strike` takes the `targetActorId` of any character, including world-native residents. `hunt_animal` takes an `animalId`. Both need the target within reach (`STRIKE_RANGE_M`), so call `move_to` first after `too_far`.
+- `strike` can also return `target_not_found`, `self_target`, `target_downed`, `downed`, `staggered`, `strike_cooldown` or `low_stamina`. A refused call does not use the budget. `budget.json` caps strikes per hour (`maxHourlyStrikes`) and can forbid them (`allowLethalOrLootActions`).
+- `town://affordances` offers `strike_actor` only against someone who hit this citizen recently, and `hunt_animal` only when the citizen is hungry and carries no food. The tools themselves have no such limit.
+- `emit_thought_trace` publishes a short line that visitors read on the citizen's card. The built-in fleet loop calls it for each decision. For an external client that never calls it, the daemon publishes the name of a successful action at most every 20 seconds. The last 8 traces are replayed to each peer that connects.
 
 ### MCP output fencing (P8.5A)
 
@@ -221,13 +229,15 @@ In `3D` / `1P` / `overview`, click the canvas to lock the pointer (`Esc` to rele
 | :--- | :--- |
 | `W A S D` / Arrows | Walk (or fly in `overview`; `ArrowUp/Down` nudge haul offset while hauling) |
 | `Shift` (hold) | Sprint (requires `hp ≥ 30`, `hunger ≥ 30`, not downed/crouching); descend in `overview` |
-| `Ctrl` (hold) / `C` (toggle) | Crouch |
+| `C` (toggle) | Crouch. `Ctrl` combinations are left to the browser |
 | `Space` | Jump (hold in the air to glide); ascend in `overview` |
 | `V` / `O` | Cycle `2.5D` → `3D` → `1P` → `overview` / toggle `overview` ↔ `2.5D` |
 | `F` (`2.5D`) / right-click (`3D`, `1P`) | The only interaction entry of each view: use, sit, play, open, read, repair with held material, harvest, revive |
+| `K` / left-click (`3D`, `1P`) | Attack: `K` hits the nearest character or animal in reach in any view except `overview`; left-click hits the crosshair target |
+| `T` | Cycle the highlighted target (`2.5D`) |
 | `E` | Backpack / craft (drops the haul while hauling) |
 | `G` | Direct haul / assist peer haul / pocket light relic / drop active haul |
 | `Delete` / `Backspace` | Dismantle owned artifact (2-press confirm for `≥ 1000 kg`) |
 | `Q` / `R` / `F` | While hauling: rotate `±45°` (`Shift` fine `±15°`) / snap `90°` cardinal (in `2.5D`, `F` consumes the held item when nothing is targeted) |
 | `H` | Broadcast `[H]` SOS distress call when `downed` |
-| `X` / `B` / `Tab` / `Enter` | Pose menu / Build / mesh overlay / chat |
+| `X` / `B` / `Tab` / `Enter` | Pose menu / Build / mesh overlay (also `M`) / chat |

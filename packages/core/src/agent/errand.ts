@@ -32,6 +32,7 @@ export const destinationOf = (option: CoreAffordanceOption) => {
 export const reachFor = (kind: string, interactionRadius?: number) => {
   switch (kind) {
     case 'revive_actor': case 'assist_haul': return 2.2;
+    case 'strike_actor': case 'hunt_animal': return 2.2;
     case 'restore_ruin': return 3.2;
     case 'join_ritual': case 'mutate_artifact': return 3;
     case 'toggle_lamp': case 'restore_relic': return 2.8;
@@ -54,6 +55,10 @@ export const createErrandTracker = () => {
     current: () => active,
     commit(goal: Omit<Errand, 'steps' | 'maxSteps' | 'reach'> & { reach?: number }) {
       active = { ...goal, reach: goal.reach ?? reachFor(goal.affordanceKind), steps: 0, maxSteps: 4 };
+    },
+    /** Abandon the errand, e.g. because the citizen is under attack. */
+    clear() {
+      active = null;
     },
     advance(pos: Point, moving = false): BrainExternalAction | 'unreachable' | null {
       if (!active) return null;

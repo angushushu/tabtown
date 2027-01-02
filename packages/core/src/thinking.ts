@@ -65,6 +65,8 @@ export const stripThinking = (raw: string): string => extractThinking(raw).answe
 
 /** 线上 `thought_trace.summary` 的上限（与 validator 一致）。 */
 export const TRACE_SUMMARY_WIRE_CHARS = 280;
+/** 新连上的人会收到的近期轨迹条数（连同名片须低于 `RATE_RULES.meta`）。 */
+export const TRACE_REPLAY_COUNT = 8;
 /** 只留在本机面板里的思考上限。 */
 export const TRACE_SUMMARY_LOCAL_CHARS = 4000;
 
